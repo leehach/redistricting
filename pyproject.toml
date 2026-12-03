@@ -17,7 +17,7 @@ authors = [
 ]
 description = "Tools for generating and analyzying electoral redistricting plans"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",

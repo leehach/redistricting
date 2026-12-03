@@ -14,7 +14,7 @@ population.py), for a state loaded with state_data.load_state:
     score.population   # population and deviation per district
 
 Plans are read by plan_assignments.read_plans (one row per voting district, or
-Census block in CA, HI, OR; see that module for the accepted formats).
+Census block in CA, HI, ME, OR; see that module for the accepted formats).
 """
 
 import logging
