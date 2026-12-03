@@ -12,7 +12,7 @@ GEOIDS = ["g1", "g2", "g3", "g4"]
 def geounits():
     """Four unit squares in a row, in two counties of 200 people each.
 
-    Shaped like plan_metrics.load_pa_geounits(), so plan_metrics.measure()
+    Shaped like plan_metrics.build_geounits() output, so plan_metrics.measure()
     can run on it without a download.
     """
     return gpd.GeoDataFrame({
