@@ -218,3 +218,38 @@ def test_measure_plan_population_polygon_is_mean():
     score = compactness.measure_plan(U_AND_CENTER, U_GRID, "population_polygon")
 
     assert score == pytest.approx((50 / 90 + 1) / 2)
+
+
+# A 3 x 3 grid of unit squares. District 2 is the center square, so
+# district 1 is a ring around it: a shape with a hole.
+RING_GRID = gpd.GeoDataFrame(
+    geometry=[box(x, y, x + 1, y + 1) for y in range(3) for x in range(3)],
+    index=pd.Index([f"g{i}" for i in range(9)], name="geoid"),
+)
+RING_AND_CENTER = pd.Series([1, 1, 1, 1, 2, 1, 1, 1, 1], index=RING_GRID.index)
+
+# Diagonal squares on GRID touch only at a corner: (a, d) and (b, c).
+DIAGONALS = pd.Series([1, 2, 2, 1], index=GRID.index)
+
+
+@pytest.mark.parametrize("measure", compactness.PERIMETER_MEASURES)
+@pytest.mark.parametrize("plan, geounits", [
+    (RING_AND_CENTER, RING_GRID),
+    (DIAGONALS, GRID),
+])
+def test_perimeter_measures_match_merged_shapes(measure, plan, geounits):
+    merged = geounits.assign(district=plan).dissolve(by="district").geometry
+    expected = compactness.SHAPE_MEASURES[measure](merged)
+
+    scores = compactness.measure_districts(plan, geounits, measure)
+
+    assert list(scores) == pytest.approx(list(expected))
+
+
+def test_ring_perimeter_counts_the_hole():
+    # Ring: area 8, perimeter 12 outside plus 4 around the hole.
+    scores = compactness.measure_districts(
+        RING_AND_CENTER, RING_GRID, "polsby_popper")
+
+    assert list(scores) == pytest.approx(
+        [4 * math.pi * 8 / 16**2, math.pi / 4])
