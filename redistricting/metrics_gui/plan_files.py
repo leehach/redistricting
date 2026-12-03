@@ -88,7 +88,8 @@ def _is_index_column(raw: pd.DataFrame) -> bool:
 
 
 def clean_assignment(raw: pd.DataFrame) -> tuple[pd.DataFrame, str, list[str]]:
-    """first two columns -> (DataFrame[GEOID, district], "PAF" or "BAF", notes). raises PlanFileError"""
+    """first two columns -> (DataFrame[GEOID, district], "PAF" or "BAF", notes).
+    raises PlanFileError"""
     notes = []
     if len(raw.columns) and _is_index_column(raw):
         raw = raw.iloc[:, 1:]
@@ -112,7 +113,8 @@ def clean_assignment(raw: pd.DataFrame) -> tuple[pd.DataFrame, str, list[str]]:
     if df["GEOID"].isna().any():
         raise PlanFileError(f"{df['GEOID'].isna().sum():,} rows have a district but no GEOID")
 
-    # GEOIDs: '42001000010.0' (an id read as a number) -> '42001000010', then put back stripped zeros
+    # GEOIDs: '42001000010.0' (an id read as a number) -> '42001000010', then put back
+    # stripped zeros
     geoid = df["GEOID"].str.replace(NUMBER_READ_AS_FLOAT, r"\1", regex=True)
     kinds = geoid.str.len().map(WIDTHS)
     if kinds.isna().any():
@@ -120,7 +122,8 @@ def clean_assignment(raw: pd.DataFrame) -> tuple[pd.DataFrame, str, list[str]]:
         raise PlanFileError(f"column 1 should be GEOIDs (11 characters for precincts, 15 for "
                             f"blocks) but has {bad!r}")
     if kinds.nunique() > 1:
-        raise PlanFileError("column 1 mixes precinct (11 character) and block (15 character) GEOIDs")
+        raise PlanFileError("column 1 mixes precinct (11 character) and block (15 character) "
+                            "GEOIDs")
     kind = kinds.iloc[0]
     geoid = geoid.str.zfill(FULL_WIDTH[kind])
     bad = ~geoid.str.fullmatch(PATTERN[kind].pattern)
@@ -128,7 +131,8 @@ def clean_assignment(raw: pd.DataFrame) -> tuple[pd.DataFrame, str, list[str]]:
         raise PlanFileError(f"column 1 should be GEOIDs but has {geoid[bad].iloc[0]!r}")
     dupes = geoid[geoid.duplicated()]
     if len(dupes):
-        raise PlanFileError(f"{len(dupes):,} GEOIDs are listed more than once, e.g. {dupes.iloc[0]}")
+        raise PlanFileError(f"{len(dupes):,} GEOIDs are listed more than once, "
+                            f"e.g. {dupes.iloc[0]}")
 
     district = pd.to_numeric(df["district"], errors="coerce")  # accepts "3" and "3.0"
     bad = district.isna() | (district % 1 != 0)

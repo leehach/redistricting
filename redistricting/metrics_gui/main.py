@@ -11,12 +11,11 @@ from PyQt5.QtCore import Qt
 import metrics  # noqa: F401 (registers the metrics)
 import theme
 from metrics_dialog_ui import Ui_MetricsDialog  # the layout from Qt Designer
+# file types live in reconcile.py now instead of a second copy here
+from reconcile import FILE_FILTER, SPATIAL
 from registry import (FIELDS, GEOMETRY, REGISTRY, PlanContext, auto_match, has_shapes,
                       needed_fields, run_metrics, table_columns)
 
-SPATIAL = {".shp", ".gpkg", ".geojson", ".json", ".zip"}  # read with geopandas, everything else as csv
-FILE_FILTER = ("Data files (*.csv *.txt *.tsv *.shp *.gpkg *.geojson *.json *.zip);;"
-               "All files (*)")
 NOT_SET = "(choose a field)"  # first option in every field dropdown
 
 

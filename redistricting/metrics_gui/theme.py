@@ -1,5 +1,6 @@
-"""App themes, picked from View > Theme. Colors follow VS Code's built-in themes: window = side bar,
-base = editor/inputs, surface = buttons and headers. call apply(app) right after making the QApplication
+"""App themes, picked from View > Theme. Colors follow VS Code's built-in themes: window = side
+bar, base = editor/inputs, surface = buttons and headers. call apply(app) right after making the
+QApplication
 """
 
 from dataclasses import dataclass

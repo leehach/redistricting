@@ -11,8 +11,9 @@ The convention: column 1 is the GEOID and column 2 the district, whatever the he
 import pandas as pd
 import pytest
 
-from redistricting.metrics_gui.plan_files import (PlanFileError, clean_assignment, looks_like_geoid,
-                                                  plan_files_in, read_plan_file, read_plan_files)
+from redistricting.metrics_gui.plan_files import (PlanFileError, clean_assignment,
+                                                  looks_like_geoid, plan_files_in, read_plan_file,
+                                                  read_plan_files)
 
 PAF = "GEOID20,District\n42001000010,1\n42001000020,1\n42001000030,2\n"
 
@@ -38,7 +39,8 @@ def test_reads_a_paf_named_after_its_file(tmp_path):
     assert plan.notes == []
 
 
-@pytest.mark.parametrize("header", ["GEOID20,District", "id,assigned", "foo,bar", "District,GEOID20"])
+@pytest.mark.parametrize("header",
+                         ["GEOID20,District", "id,assigned", "foo,bar", "District,GEOID20"])
 def test_columns_are_read_by_position_not_name(tmp_path, header):
     text = PAF.replace("GEOID20,District", header)
     plan = read_plan_file(write(tmp_path, "p.csv", text))

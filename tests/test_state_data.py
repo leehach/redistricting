@@ -1,5 +1,6 @@
 """
-Tests for redistricting/metrics_gui/state_data.py. No network: downloads and the Census API are faked.
+Tests for redistricting/metrics_gui/state_data.py. No network: downloads and the Census API are
+faked.
 
 Run from the folder that holds ``redistricting/``:
 
@@ -89,7 +90,8 @@ def test_fetch_census_vtd_state_is_one_request(monkeypatch):
     assert len(urls) == 1 and "voting%20district:*" in urls[0] and "county:*" in urls[0]
     assert df["GEOID"].tolist() == ["10001000010", "10003000020"]
     assert df.columns[:3].tolist() == ["GEOID", "NAME_CENSUS", "COUNTYFP"]
-    assert "voting district" not in df.columns and str(df[list(sd.VARIABLES.values())[0]].dtype) == "Int64"
+    assert "voting district" not in df.columns
+    assert str(df[list(sd.VARIABLES.values())[0]].dtype) == "Int64"
 
 
 def test_census_race_columns_say_they_include_hispanics(monkeypatch):
@@ -100,9 +102,12 @@ def test_census_race_columns_say_they_include_hispanics(monkeypatch):
         [header, census_row("10", "001", "000010")]))
     df = sd.fetch_census("DE")
     assert "pop_white_incl_hisp" in df.columns and "vap_black_incl_hisp" in df.columns
-    assert "pop_white" not in df.columns and "vap_white" not in df.columns
-    total = sd.VARIABLES["P1_001N"]
-    assert total in df.columns and f"{total}_incl_hisp" not in df.columns  # totals keep their name
+    # once, not _incl_hisp_incl_hisp (census.py on dev already adds it). no check that pop_white
+    # is gone, dev pulls a non-Hispanic pop_white from P2 on purpose
+    assert not any(c.endswith("_incl_hisp_incl_hisp") for c in df.columns)
+    # totals keep their name. looked up by code ending since dev has no P1_001N anymore
+    totals = [name for code, name in sd.VARIABLES.items() if code.endswith("_001N")]
+    assert totals and all(name in df.columns for name in totals)
 
 
 def test_fetch_census_block_state_goes_county_by_county(monkeypatch):

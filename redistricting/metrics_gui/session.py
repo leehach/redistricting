@@ -1,7 +1,8 @@
-"""The session's in-memory plans object: plan name -> its district assignments. nothing is saved to disk
+"""The session's in-memory plans object: plan name -> its district assignments. nothing is saved
+to disk
 
-A plan is the minimum: one row per unit, GEOID + district. Votes, demographics and shapes are not part
-of a plan, they're joined on when an analysis runs (see reconcile.py).
+A plan is the minimum: one row per unit, GEOID + district. Votes, demographics and shapes are not
+part of a plan, they're joined on when an analysis runs (see reconcile.py).
 
     plans = SessionPlans()
     plans.add(Plan("my_plan", assignment, kind="PAF"))

@@ -1,5 +1,6 @@
 """Joins a plan's district assignments to precinct data (votes, demographics, shapes) from
-other tables, 1 row per precinct. Runs when an analysis opens, plans themselves stay GEOID + district.
+other tables, 1 row per precinct. Runs when an analysis opens, plans themselves stay GEOID +
+district.
 no Qt in here so it can be used (and tested) without the window
 
     plan = reconcile(assignments, voting=votes, demographics=census)
@@ -15,7 +16,11 @@ from pathlib import Path
 import geopandas as gpd
 import pandas as pd
 
-SPATIAL = {".shp", ".gpkg", ".geojson", ".json", ".zip"}  # read with geopandas, everything else as csv
+# the one list of file types for the whole GUI (main.py had its own copy), the open-file filter
+# comes from it so the two can't drift apart
+TABLE = [".csv", ".txt", ".tsv"]
+SPATIAL = [".shp", ".gpkg", ".geojson", ".json", ".zip"]  # read with geopandas
+FILE_FILTER = "Data files (" + " ".join("*" + e for e in TABLE + SPATIAL) + ");;All files (*)"
 
 # precinct id column names we look for, best first (case/spaces/underscores don't matter)
 KEY_NAMES = ["geoid20", "geoid", "geoid10", "vtdst20", "vtdst", "vtd", "precinctid", "precinct",
@@ -60,8 +65,9 @@ def find_key(data: pd.DataFrame, label: str = "file") -> str:
     for c in columns:
         if "geoid" in _norm(c):
             return c
-    raise ReconcileError(f"{label}: couldn't find a precinct id column (looked for GEOID20, GEOID, "
-                         f"VTD, precinct_id ...). Columns in the file: {', '.join(map(str, columns))}")
+    raise ReconcileError(f"{label}: couldn't find a precinct id column (looked for GEOID20, "
+                         f"GEOID, VTD, precinct_id ...). Columns in the file: "
+                         f"{', '.join(map(str, columns))}")
 
 
 def clean_key(values: pd.Series) -> pd.Series:
@@ -87,7 +93,8 @@ def _numbers(data: pd.DataFrame, skip: list[str]) -> pd.DataFrame:
     """text columns that are really numbers -> numbers (so metrics can add them up)"""
     data = data.copy()
     for c in data.columns:
-        if c in skip or not (pd.api.types.is_object_dtype(data[c]) or pd.api.types.is_string_dtype(data[c])):
+        is_text = pd.api.types.is_object_dtype(data[c]) or pd.api.types.is_string_dtype(data[c])
+        if c in skip or not is_text:
             continue
         converted = pd.to_numeric(data[c], errors="coerce")
         if converted.notna().any() and converted.notna().sum() == data[c].notna().sum():
@@ -111,7 +118,8 @@ def reconcile(assignments: pd.DataFrame, voting: pd.DataFrame | None = None,
               keys: dict[str, str] | None = None,
               extras: dict[str, pd.DataFrame] | None = None,
               optional: set[str] = frozenset()) -> Reconciled:
-    """Left-join everything onto the assignments by precinct id, so every assigned precinct is kept.
+    """Left-join everything onto the assignments by precinct id, so every assigned precinct is
+    kept.
 
     extras = {label: table} joins any number of other tables too, in order, after the named ones.
     keys = {"assignments": "GEOID20", "voting": ...} to name an id column instead of guessing
@@ -139,7 +147,8 @@ def reconcile(assignments: pd.DataFrame, voting: pd.DataFrame | None = None,
     base = base.reset_index(drop=True)
     crs = base.crs if has_shapes(base) else None
 
-    tables = [("voting data", "voting", voting), ("demographic data", "demographics", demographics),
+    tables = [("voting data", "voting", voting),
+              ("demographic data", "demographics", demographics),
               ("shapes", "shapes", shapes)]
     tables += [(label, label, table) for label, table in (extras or {}).items()]
     for label, name, other in tables:
@@ -174,10 +183,12 @@ def reconcile(assignments: pd.DataFrame, voting: pd.DataFrame | None = None,
                 other = pd.DataFrame(other.drop(columns=other.active_geometry_name))
             else:
                 crs = other.crs
-                other = pd.DataFrame(other).rename(columns={other.active_geometry_name: "geometry"})
+                other = pd.DataFrame(other).rename(
+                    columns={other.active_geometry_name: "geometry"})
         repeats = [c for c in other.columns if c in base.columns and c != key]
         if repeats:
-            notes.append(f"{label}: skipped columns already in the plan ({', '.join(map(str, repeats))})")
+            notes.append(f"{label}: skipped columns already in the plan "
+                         f"({', '.join(map(str, repeats))})")
         other = other.drop(columns=repeats).rename(columns={key: base_key})
         base = pd.DataFrame(base).merge(other, on=base_key, how="left") if not has_shapes(base) \
             else base.merge(other, on=base_key, how="left")

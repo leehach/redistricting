@@ -67,7 +67,8 @@ def test_rows_not_in_the_plan_are_left_out():
     votes = pd.concat([make_votes(), pd.DataFrame({"geoid": ["99"], "dem": ["1"], "rep": ["1"]})])
     plan = reconcile(make_assignments(), voting=votes)
     assert len(plan.data) == 4
-    assert plan.notes == ["voting data: 4 of 4 precincts matched, 1 rows not in the plan were left out"]
+    assert plan.notes == ["voting data: 4 of 4 precincts matched, "
+                          "1 rows not in the plan were left out"]
 
 
 def test_stripped_leading_zeros_are_put_back():

@@ -63,9 +63,11 @@ ALARM_URL = ("https://raw.githubusercontent.com/alarm-redist/census-2020/main/"
              "census-vest-2020/{abbr}_2020_{level}.csv")
 CENSUS_URL = "https://api.census.gov/data/2020/dec/pl"
 
-# Census P1/P3 race counts include Hispanics, VEST's pop_white etc. don't. renamed so they don't clash
+# Census P1/P3 race counts include Hispanics, VEST's pop_white etc. don't, so they get a suffix.
+# #60's census.py already names them *_incl_hisp, skip those so it isn't added twice
 INCL_HISP = {name: f"{name}_incl_hisp" for code, name in VARIABLES.items()
-             if code[:3] in ("P1_", "P3_") and not code.endswith("_001N")}
+             if code[:3] in ("P1_", "P3_") and not code.endswith("_001N")
+             and not name.endswith("_incl_hisp")}
 
 
 def _quiet(text):  # default for say=

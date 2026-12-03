@@ -1,8 +1,8 @@
 """Main app window. run with: python app.py
 
-Plans are read in bulk from PAFs/BAFs (column 1 GEOID, column 2 district, see plan_files.py) and kept
-in self.plans (a SessionPlans) for as long as the window is open. Precinct data (votes, demographics,
-shapes) is loaded separately and only joined onto a plan when an analysis opens.
+Plans are read in bulk from PAFs/BAFs (column 1 GEOID, column 2 district, see plan_files.py) and
+kept in self.plans (a SessionPlans) for as long as the window is open. Precinct data (votes,
+demographics, shapes) is loaded separately and only joined onto a plan when an analysis opens.
 """
 
 import sys
@@ -12,11 +12,11 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
 import theme
-from main import FILE_FILTER as DATA_FILE_FILTER
 from main import MetricsDialog
 from main_window_ui import Ui_MainWindow  # the layout from Qt Designer
 from plan_files import FILE_FILTER as PLAN_FILE_FILTER
 from plan_files import PlanFileError, read_plan_files
+from reconcile import FILE_FILTER as DATA_FILE_FILTER
 from reconcile import ReconcileError, find_key, has_shapes, read_table, reconcile
 from session import SessionPlans
 from state_data import LABELS, SOURCES, STATES, geography, has_census_key, unit_name
@@ -181,7 +181,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.setupUi(self)
         self.plans = SessionPlans() if plans is None else plans  # the in-memory plans object
         self.precinct_data = {}  # label -> table keyed by GEOID, joined onto plans for analyses
-        self.data_state = {}     # label -> state FIPS for downloads, so a plan only gets its state's
+        # label -> state FIPS for downloads, so a plan only gets its state's
+        self.data_state = {}
         self.task, self.last_dir, self.last_state = None, ".", "PA"
         self.setAcceptDrops(True)
         # (i) buttons right after each box's add buttons
@@ -228,7 +229,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             action = self.menuTheme.addAction(name)
             action.setCheckable(True)
             action.setChecked(name == current)
-            action.triggered.connect(lambda _, n=name: theme.apply(QtWidgets.QApplication.instance(), n))
+            action.triggered.connect(
+                lambda _, n=name: theme.apply(QtWidgets.QApplication.instance(), n))
             group.addAction(action)
 
     # --- plan table ---
@@ -273,7 +275,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         elif names:
             self.planInfoLabel.setText(f"{len(names)} plans selected")
         else:
-            self.planInfoLabel.setText(f"{len(self.plans)} plans loaded" if len(self.plans) else "")
+            loaded = len(self.plans)
+            self.planInfoLabel.setText(f"{loaded} plans loaded" if loaded else "")
         self.update_ready()
 
     def remove_plans(self):
@@ -306,10 +309,12 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
     def import_paths(self, paths):
         if self.task is not None:
             return
-        self.start(lambda say: (say("Reading plans..."), read_plan_files(paths))[1], self.plans_read)
+        self.start(lambda say: (say("Reading plans..."), read_plan_files(paths))[1],
+                   self.plans_read)
 
     def clash_choice(self, clashes):
-        """what to do with plans whose names are already loaded: 'replace', 'both', 'skip' or None"""
+        """what to do with plans whose names are already loaded:
+        'replace', 'both', 'skip' or None"""
         shown = ", ".join(clashes[:MAX_LISTED]) + (" ..." if len(clashes) > MAX_LISTED else "")
         box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, "Plans Already Loaded",
                                     f"{len(clashes)} of these plans are already loaded: {shown}",
@@ -375,8 +380,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.dataList.clear()
         for label, table in self.precinct_data.items():
             shapes = ", with shapes" if has_shapes(table) else ""
-            item = QtWidgets.QListWidgetItem(
-                f"{label}: {len(table):,} rows, {len(table.columns)} columns{shapes}", self.dataList)
+            text = f"{label}: {len(table):,} rows, {len(table.columns)} columns{shapes}"
+            item = QtWidgets.QListWidgetItem(text, self.dataList)
             item.setData(Qt.UserRole, label)
         self.dataHint.setVisible(not self.precinct_data)
         self.update_ready()
@@ -419,9 +424,10 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
                                        f"{'s' if len(tables) != 1 else ''}.")
             if problems:
                 lines = [f"{Path(path).name}: {why}" for path, why in problems]
-                QtWidgets.QMessageBox.warning(self, "Some Files Were Skipped",
-                                              f"{len(problems)} file{'s' if len(problems) != 1 else ''}"
-                                              " couldn't be read:\n\n" + "\n".join(lines[:MAX_LISTED]))
+                files = f"{len(problems)} file{'s' if len(problems) != 1 else ''}"
+                QtWidgets.QMessageBox.warning(
+                    self, "Some Files Were Skipped",
+                    f"{files} couldn't be read:\n\n" + "\n".join(lines[:MAX_LISTED]))
 
         self.start(read_all, loaded)
 
