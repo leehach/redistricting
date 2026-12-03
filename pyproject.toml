@@ -18,12 +18,38 @@ authors = [
 description = "Tools for generating and analyzying electoral redistricting plans"
 readme = "README.md"
 requires-python = ">=3.10"
+dependencies = [
+    "esda",
+    "geopandas",
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "plotly",
+    "pyomo",
+    "requests",
+    "scipy",
+    "shapely",
+]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 
+[project.optional-dependencies]
+gui = [
+    "PyQt5",
+    "pyqtgraph>=0.12.2",
+]
+
 [project.urls]
 Homepage = "https://github.com/leehach/redistricting"
 Issues = "https://github.com/leehach/redistricting/issues"
+
+[tool.flit.sdist]
+exclude = [
+    "redistricting/pa_redistricting_partisan_metrics/.gitignore",
+    "redistricting/pa_redistricting_partisan_metrics/pyproject.toml",
+    "redistricting/pa_redistricting_partisan_metrics/tests/",
+    "redistricting/pa_redistricting_partisan_metrics/*.docx",
+]
