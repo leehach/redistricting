@@ -631,7 +631,7 @@ def test_county_combo_lists_measures(county_window):
     combo = county_window.countyCombo
     assert combo.isVisibleTo(county_window)
     assert [combo.itemText(i) for i in range(combo.count())] == [
-        "Split Counties", "County Splits", "Spill Ratio", "Herfindahl Index"]
+        "Split Counties", "County Split Pieces", "Spill Ratio", "Herfindahl Index"]
     assert combo.currentData() == "County_Splits"
 
 
@@ -655,7 +655,24 @@ def test_county_swap_replaces_axis(county_window):
     assert county_window.xCombo.currentData() == "Compactness"
     assert county_window.yCombo.currentData() == "County_HHI"
     names = [county_window.yCombo.itemText(i) for i in range(county_window.yCombo.count())]
-    assert "Herfindahl Index" in names and "Split Counties" not in names
+    assert "County splits" in names
+    assert "Herfindahl Index" not in names and "Split Counties" not in names
+
+
+@pytest.mark.parametrize("col, measure", [
+    ("County_Splits", "Split Counties"), ("Spill_Ratio", "Spill Ratio"),
+    ("County_HHI", "Herfindahl Index")])
+def test_county_axis_keeps_its_name_and_titles_the_measure(
+        county_window, col, measure):
+    choose_county(county_window, col)
+    assert county_window.yCombo.currentText() == "County splits"
+    title = county_window.plot.getAxis("left").labelText
+    assert title == f"County splits: {measure}  (better ↑)"
+
+
+def test_county_axis_uses_the_measure_name_without_a_choice(line_window):
+    # No county-split choice: every metric keeps its own name
+    assert line_window.yCombo.currentText() == "Badness"
 
 
 def test_county_swap_flips_axis_for_hhi(county_window):

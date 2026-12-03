@@ -22,8 +22,9 @@ dea_frontier_app_qt.ui, which must sit in the same folder as this file.
     and score under the chart, and in the side panel its metrics, its
     percentile on each one, the values it would need to reach the frontier,
     and its frontier peers (click a peer to jump to it)
-  * a choice of county-split measure (split counties, county splits, spill
-    ratio, or Herfindahl index); changing it rescores every plan
+  * a choice of county-split measure (split counties, county split pieces,
+    spill ratio, or Herfindahl index); changing it rescores every plan. The
+    axis dropdowns call it "County splits" whichever measure is chosen
   * zooming keeps the same zoom when you switch metrics: each axis shows the
     same share of its metric's range as before
 
@@ -197,7 +198,7 @@ MOCK_COUNTY_METHODS: dict[str, bool] = {
 DISPLAY_NAMES: dict[str, str] = {
     "Compactness": "Compactness (PP)",
     "County_Splits": "Split Counties",
-    "County_Split_Pieces": "County Splits",
+    "County_Split_Pieces": "County Split Pieces",
     "Spill_Ratio": "Spill Ratio",
     "County_HHI": "Herfindahl Index",
     "Pop_Dev_Pct": "Pop. Deviation (%)",
@@ -206,13 +207,17 @@ DISPLAY_NAMES: dict[str, str] = {
 
 TOL = 1e-6
 
+# The axis dropdowns' name for the county-split metric, whichever measure
+# the County-split measure dropdown has chosen.
+COUNTY_AXIS_NAME = "County splits"
+
 # Display names for the metrics in plan_metrics.DIRECTION and
 # plan_metrics.COUNTY_SPLIT_DIRECTION.
 PLAN_METRIC_NAMES: dict[str, str] = {
     "polsby_popper": "Polsby-Popper (mean)",
     "max_pop_deviation": "Max Pop. Deviation (%)",
     "split_counties": "Split Counties",
-    "county_split_intersections": "County Splits",
+    "county_split_intersections": "County Split Pieces",
     "spill_ratio": "Spill Ratio",
     "county_hhi": "Herfindahl Index",
     "efficiency_gap": "Efficiency Gap (abs)",
@@ -1358,7 +1363,7 @@ class FrontierWindow(PlanLoading, QMainWindow):
             combo.blockSignals(True)   # redraw once at the end, not per item
             combo.clear()
             for c in metrics:
-                combo.addItem(self.names.get(c, c), c)
+                combo.addItem(self._axis_name(c), c)
             if col in metrics:
                 combo.setCurrentIndex(list(metrics).index(col))
             combo.blockSignals(False)
@@ -1377,14 +1382,32 @@ class FrontierWindow(PlanLoading, QMainWindow):
             "the dashed line, which uses only the two metrics shown. Scroll to zoom, "
             "drag to pan, and click the small \"A\" in the corner to reset the view.")
 
+    def _county_choice(self) -> bool:
+        """True if the user can choose the county-split measure."""
+        return self.rescore is not None and len(self.county_methods) > 1
+
+    def _axis_name(self, col: str) -> str:
+        """The name of ``col`` in the axis dropdowns. The county-split
+        metric keeps one name while its measure changes."""
+        if self._county_choice() and col in self.county_methods:
+            return COUNTY_AXIS_NAME
+        return self.names.get(col, col)
+
+    def _axis_title(self, col: str) -> str:
+        """The chart's axis title: the dropdown name, and for county splits
+        the measure too, since its values change with the measure."""
+        name = self._axis_name(col)
+        if name == COUNTY_AXIS_NAME:
+            return f"{name}: {self.names.get(col, col)}"
+        return name
+
     def _county_metric(self) -> str | None:
         """The county-split measure in use, if any."""
         return next((m for m in self.metrics if m in self.county_methods), None)
 
     def _setup_county_combo(self):
         current = self._county_metric()
-        usable = self.rescore is not None and current is not None \
-            and len(self.county_methods) > 1
+        usable = self._county_choice() and current is not None
         self.countyLabel.setVisible(usable)
         self.countyCombo.setVisible(usable)
         if not usable:
@@ -1481,8 +1504,8 @@ class FrontierWindow(PlanLoading, QMainWindow):
         # Flip lower-is-better axes so better is always up and right
         self.plot.invertX(not m[x])
         self.plot.invertY(not m[y])
-        self.plot.setLabel("bottom", f"{self.names.get(x, x)}  (better →)")
-        self.plot.setLabel("left", f"{self.names.get(y, y)}  (better ↑)")
+        self.plot.setLabel("bottom", f"{self._axis_title(x)}  (better →)")
+        self.plot.setLabel("left", f"{self._axis_title(y)}  (better ↑)")
 
         # Move the view only when the axes change, so changing n or the
         # checkboxes leaves it alone. New metrics get the same zoom: each
