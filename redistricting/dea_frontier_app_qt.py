@@ -5,6 +5,10 @@ A standalone PyQt5 desktop app: it runs the DEA itself (the same calculation
 as the parallel-coordinates script, dea_pcp.py). Its window layout is in
 dea_frontier_app_qt.ui, which must sit in the same folder as this file.
 
+  * a start window: open plan files or a folder (or drop them on the
+    window), or the repo's example plans. The app reads the state from the
+    plans and asks only for the base data that state still needs, then
+    remembers it
   * a scatter plot of any two metrics, with every axis oriented so that
     up and right are better
   * the DEA-frontier plans in crimson
@@ -12,7 +16,10 @@ dea_frontier_app_qt.ui, which must sit in the same folder as this file.
     off-frontier plans) in blue, with a slider for n
   * optionally, all other plans in light gray, and the 2-metric Pareto
     frontier as a dashed staircase line
-  * hover over a plan to see its values; click it to see its metrics, its
+  * a side panel with an overview of the plans: counts and the range of
+    each metric
+  * hover over a plan to see its values; click it to see its name, status
+    and score under the chart, and in the side panel its metrics, its
     percentile on each one, the values it would need to reach the frontier,
     and its frontier peers (click a peer to jump to it)
   * a choice of county-split measure (split counties, county splits, spill
@@ -32,8 +39,8 @@ These avoid the economics term "efficient":
   on frontier          no blend of other plans beats it
   on frontier (weak)   scores 1, but could still improve one metric without
                        losing on any other. Drawn as amber diamonds. Only
-                       radial scoring (run_dea, used for mock data and
-                       --csv) produces this; the default mock data has 2.
+                       radial scoring (run_dea, used for --csv and for
+                       make_mock_metrics) produces this.
   off frontier         a blend of frontier plans beats it
 
 Real plans loaded from files are scored with SBM (slacks-based measure),
@@ -43,8 +50,8 @@ plan scores below 1, so real plans are only ever on or off the frontier.
 Usage
 -----
     pip install PyQt5 pyqtgraph scipy pandas numpy
-    python dea_frontier_app_qt.py                     # mock data
-    python dea_frontier_app_qt.py --csv metrics.csv   # real metrics table
+    python dea_frontier_app_qt.py                     # load plan files
+    python dea_frontier_app_qt.py --csv metrics.csv   # a metrics table
     python dea_frontier_app_qt.py --n 15
 
 Close the window to stop the app.
@@ -61,8 +68,9 @@ it in Qt Designer. The chart is a pyqtgraph PlotWidget, placed in Designer as
 a QGraphicsView "promoted" to PlotWidget with header file ``pyqtgraph``.
 This file finds the widgets by the names they have in the .ui file
 (``xCombo``, ``nSlider``, ``plotWidget``, ...), so keep those names when
-editing the layout. The side panel's contents change with each plan, so they
-are built here in code.
+editing the layout. The plan strip under the chart and the side panel
+change with each plan, so their contents are built here in code. The start
+window is small and built here in code too.
 
 The data columns keep the standard DEA names (DEA_Efficient, DEA_Status with
 values "efficient", "weakly efficient", "inefficient"), as in dea_pcp.py, so
@@ -72,29 +80,101 @@ Requirements: PyQt5, pyqtgraph, numpy, pandas, scipy
 """
 
 import argparse
+import html
+import json
 import sys
+import warnings
+import zipfile
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
+import pyogrio
 from scipy.optimize import linprog
 
 # PyQt5 must be imported before pyqtgraph, so pyqtgraph uses it rather than
 # another Qt binding (PyQt6, PySide6) that may also be installed.
 from PyQt5 import uic
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout,
-                             QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+from PyQt5.QtCore import QSettings, Qt, QThread, pyqtSignal
+from PyQt5.QtGui import QKeySequence
+from PyQt5.QtWidgets import (QApplication, QComboBox, QDialog,
+                             QDialogButtonBox, QFileDialog, QFormLayout,
+                             QFrame, QGridLayout, QHBoxLayout, QLabel,
+                             QLineEdit, QMainWindow, QMessageBox,
                              QProgressBar, QProgressDialog, QPushButton,
-                             QVBoxLayout, QWidget)
+                             QToolButton, QVBoxLayout, QWidget)
 import pyqtgraph as pg
 
 from redistricting import plan_metrics
 from redistricting.DEA import dea
+from redistricting.us_states import STATES, state_name
 
 # Window layout, made in Qt Designer.
 UI_FILE = Path(__file__).with_suffix(".ui")
+
+# The repo's example plans and their base data, for the Example plans button
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+EXAMPLE_PLANS = EXAMPLES / "plans" / "pa_senate"
+EXAMPLE_BASE_DATA = EXAMPLES / "base_data" / "pa"
+EXAMPLE_STATE = "42"
+EXAMPLE_COLUMNS = {"shapes_geoid": "GEOID20", "geoid": "GEOID20",
+                   "population": "pop", "county": "county",
+                   "dem": "ndv", "rep": "nrv"}
+
+# Base data dialog: the label for each plan_metrics.ATTRIBUTE_ROLES entry,
+# and common column names to guess from, best first (any case).
+ROLE_LABELS = {
+    "shapes_geoid": "Shapes GEOID",
+    "geoid": "Table GEOID",
+    "population": "Population",
+    "county": "County",
+    "dem": "Democratic votes",
+    "rep": "Republican votes",
+}
+COLUMN_GUESSES = {
+    "shapes_geoid": ["GEOID20", "GEOID", "GEOID10"],
+    "geoid": ["GEOID20", "GEOID", "GEOID10"],
+    "population": ["pop", "population", "P0010001", "TOTPOP", "tot_pop"],
+    "county": ["county", "COUNTYFP20", "COUNTYFP", "county_name"],
+    "dem": ["ndv", "dem", "dem_votes", "votes_dem"],
+    "rep": ["nrv", "rep", "rep_votes", "votes_rep"],
+}
+COUNTY_FROM_GEOID = "From the GEOID (state + county code)"
+
+TITLE = "DEA Frontier of Prospective Redistricting Plans"
+
+# What the start window says. Rich text.
+START_TEXT = """
+<p>Find the redistricting plans that no other plan beats on every metric:
+the <b>DEA frontier</b>.</p>
+<p>Open the plans you want to compare: CSV files exported from Dave's
+Redistricting App, by block or by <i>Precinct Assignment</i>. Open the
+files, a folder of them, or drop either on this window. The app then tells
+you what other files it needs for your state.</p>
+<p>New here? Click <b>Example plans</b>: 50 citizen plans for the
+Pennsylvania Senate.</p>
+"""
+
+# The base data dialog: one entry per file. Each hint says what the file
+# must hold; any file name works. The example names the public file for
+# the state: {fips}, {abbr} and {abbr_lower} are its FIPS and postal codes.
+SHAPES_FILE = ("Voting district shapes",
+               "A shapes file with one shape per voting district and its "
+               "GEOID, for compactness. For example, the Census TIGER/Line "
+               "file <code>tl_2020_{fips}_vtd20.zip</code>.")
+TABLE_FILE = ("Population and votes",
+              "A CSV with one row per voting district: GEOID, population, "
+              "and Democratic and Republican votes. For example, ALARM's "
+              "<code>{abbr_lower}_2020_vtd.csv</code>.")
+BLOCK_FILE = ("Census blocks",
+              "Your plans assign census blocks. The app needs each block's "
+              "GEOID, voting district and population, to count each "
+              "block's people in its own district. For example, the Census "
+              "redistricting data <code>{abbr_lower}2020.pl.zip</code>, or "
+              "a CSV with those three columns.")
 
 # Column name -> True if higher values are better, False if lower is better.
 # Edit this (or pass your own dict) to match your collaborators' output table.
@@ -423,32 +503,219 @@ def _higher_is_better(direction: dict[str, str]) -> dict[str, bool]:
     return {m: d == "higher" for m, d in direction.items()}
 
 
+@dataclass
+class LoadReport:
+    """What happened while loading plan files, to tell the user."""
+
+    files: int
+    # plan -> how many VTDs the block plan splits between districts
+    split_vtds: dict[str, int] = field(default_factory=dict)
+    # plan kept -> plans left out because they draw the same districts
+    repeats: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def left_out(self) -> int:
+        return sum(len(copies) for copies in self.repeats.values())
+
+
+@dataclass
+class PlanFiles:
+    """Plan files to load, and what base data they need."""
+
+    paths: list[str]
+    state: str     # FIPS code
+    blocks: bool   # True if any plan assigns census blocks
+
+    @property
+    def state_name(self) -> str:
+        return state_name(self.state)
+
+
+def plan_files(paths: list[str]) -> PlanFiles:
+    """Look at the first rows of each plan file, to learn the state and
+    whether any plan assigns census blocks. Fast, so the UI thread can call
+    it. Raises ValueError for a file that is not a plan."""
+    heads = {Path(p).stem: pd.read_csv(p, dtype=str, nrows=20) for p in paths}
+    geography = plan_metrics.plan_geography(heads)
+    return PlanFiles(sorted(paths), geography.state, geography.blocks)
+
+
+def csv_paths(paths: list[str]) -> list[str]:
+    """The CSV files among ``paths``, with each folder's CSV files in
+    place of the folder."""
+    found = []
+    for path in map(Path, paths):
+        if path.is_dir():
+            found += sorted(str(p) for p in path.glob("*.csv"))
+        elif path.suffix.lower() == ".csv":
+            found.append(str(path))
+    return found
+
+
+@dataclass
+class BaseData:
+    """The user's base data files for one state, which column is which,
+    and, once read, the geounits and block-to-VTD table built from them."""
+
+    shapes_path: str
+    table_path: str
+    columns: dict[str, str | None]   # plan_metrics.ATTRIBUTE_ROLES
+    block_table_path: str | None = None
+    state: str | None = None         # FIPS code of the plans it is for
+    geounits: gpd.GeoDataFrame | None = field(
+        default=None, repr=False, compare=False)
+    blocks: pd.DataFrame | None = field(
+        default=None, repr=False, compare=False)
+
+    def read(self):
+        """Read the files, once. Slow for big files: call it off the UI
+        thread."""
+        if self.geounits is None:
+            geounits = plan_metrics.build_geounits(
+                gpd.read_file(self.shapes_path),
+                pd.read_csv(self.table_path, dtype=str), self.columns)
+            self._check_state(geounits.index)
+            self.geounits = geounits
+        if self.block_table_path and self.blocks is None:
+            self.blocks = read_blocks(self.block_table_path)
+
+    def fits(self, plans: PlanFiles) -> bool:
+        """True if this base data can measure ``plans``, and its files
+        are still there."""
+        files = [self.shapes_path, self.table_path]
+        if plans.blocks:
+            files.append(self.block_table_path)
+        return (self.state == plans.state
+                and all(f and Path(f).is_file() for f in files))
+
+    def describe(self) -> str:
+        files = [self.shapes_path, self.table_path, self.block_table_path]
+        return " + ".join(Path(f).name for f in files if f)
+
+    def _check_state(self, geoids: pd.Index):
+        if self.state is None or (geoids.str[:2] == self.state).any():
+            return
+        found = geoids.str[:2].value_counts().index[0]
+        raise ValueError(
+            f"The plans are for {state_name(self.state)}, but the base data "
+            f"is for {state_name(found)}. Choose base data for "
+            f"{state_name(self.state)}.")
+
+
+def example_base_data() -> BaseData:
+    """The Pennsylvania base data that ships with the example plans."""
+    return BaseData(str(EXAMPLE_BASE_DATA / "tl_2020_42_vtd20.zip"),
+                    str(EXAMPLE_BASE_DATA / "pa_2020_vtd.csv"),
+                    dict(EXAMPLE_COLUMNS), state=EXAMPLE_STATE)
+
+
+def example_plans() -> PlanFiles:
+    return PlanFiles(sorted(str(p) for p in EXAMPLE_PLANS.glob("*.csv")),
+                     EXAMPLE_STATE, blocks=False)
+
+
+def _settings() -> QSettings:
+    """Where the app keeps the user's base data choices between runs."""
+    return QSettings("redistricting", "DEA Frontier")
+
+
+def saved_base_data(state: str) -> BaseData | None:
+    """The base data last used for ``state``, if any."""
+    saved = _settings().value(f"base_data/{state}")
+    if not saved:
+        return None
+    try:
+        return BaseData(**json.loads(saved), state=state)
+    except (TypeError, ValueError):   # saved by another version of the app
+        return None
+
+
+def save_base_data(base: BaseData):
+    """Remember ``base`` for its state, so the next load needn't ask."""
+    if base.state is None:
+        return
+    settings = _settings()
+    settings.setValue(f"base_data/{base.state}", json.dumps({
+        "shapes_path": base.shapes_path, "table_path": base.table_path,
+        "columns": base.columns, "block_table_path": base.block_table_path}))
+    settings.sync()
+
+
+def read_blocks(path: str) -> pd.DataFrame:
+    """Read each census block's voting district and population: the Census
+    2020 redistricting data (PL 94-171) .zip, or a CSV with block GEOID,
+    VTD GEOID and population columns."""
+    if not path.lower().endswith(".zip"):
+        return plan_metrics.blocks_from_table(pd.read_csv(path, dtype=str))
+    with zipfile.ZipFile(path) as archive:
+        def read(suffix: str, fields: dict[str, int]) -> pd.DataFrame:
+            names = [n for n in archive.namelist() if n.endswith(suffix)]
+            if not names:
+                raise ValueError(
+                    f"{Path(path).name} is not the Census redistricting "
+                    f"data (PL 94-171): it has no *{suffix} file")
+            with archive.open(names[0]) as file:
+                table = pd.read_csv(file, sep="|", header=None, dtype=str,
+                                    encoding="latin-1",
+                                    usecols=list(fields.values()))
+            return table.set_axis(list(fields), axis=1)
+        return plan_metrics.blocks_from_pl(
+            read("geo2020.pl", plan_metrics.PL_GEO_FIELDS),
+            read("000012020.pl", plan_metrics.PL_COUNT_FIELDS))
+
+
+def guess_column(columns: list[str], role: str) -> str | None:
+    """The first column whose name is a common one for ``role``."""
+    by_lower = {c.lower(): c for c in columns}
+    return next((by_lower[g.lower()] for g in COLUMN_GUESSES[role]
+                 if g.lower() in by_lower), None)
+
+
 class PlanLoader(QThread):
     """Reads plan files, measures them and scores them, off the UI thread.
 
     Measures all four county-split metrics, so the window can switch between
     them without measuring again. Scores with split_counties to start.
+    Leaves out plans that repeat another plan's districts. Emits
+    ``reported`` with a LoadReport just before ``done``.
     """
 
-    done = pyqtSignal(object)    # (metric table, score_sbm results)
-    failed = pyqtSignal(str)     # an error message for the user
+    done = pyqtSignal(object)      # (metric table, score_sbm results)
+    failed = pyqtSignal(str)       # an error message for the user
+    reported = pyqtSignal(object)  # a LoadReport
 
-    # The geounits download once per app run, then stay in memory.
-    _geounits = None
-
-    def __init__(self, paths: list[str]):
+    def __init__(self, paths: list[str], base: BaseData):
         super().__init__()
         self.paths = paths
+        self.base = base
 
     def run(self):
         try:
-            if PlanLoader._geounits is None:
-                PlanLoader._geounits = plan_metrics.load_pa_geounits()
-            plans = plan_metrics.combine_plans(read_plan_files(self.paths))
+            self.base.read()
+
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", plan_metrics.SplitVTDWarning)
+                warnings.simplefilter("always", plan_metrics.RepeatedPlanWarning)
+                tables = read_plan_files(self.paths)
+                blocks = self.base.blocks
+                plans = plan_metrics.combine_plans(tables, blocks=blocks)
+                by_block = plan_metrics.block_plans(tables)
+                plans = plan_metrics.drop_repeated_plans(
+                    plans, blocks, by_block)
+
+            report = LoadReport(files=len(self.paths))
+            for w in caught:
+                if isinstance(w.message, plan_metrics.SplitVTDWarning):
+                    report.split_vtds[w.message.plan] = w.message.count
+                elif isinstance(w.message, plan_metrics.RepeatedPlanWarning):
+                    report.repeats[w.message.kept] = w.message.left_out
+
             table = plan_metrics.measure(
-                plans, PlanLoader._geounits,
-                county_metrics=list(plan_metrics.COUNTY_SPLIT_DIRECTION))
+                plans, self.base.geounits,
+                county_metrics=list(plan_metrics.COUNTY_SPLIT_DIRECTION),
+                blocks=blocks, block_plans=by_block)
             results = score_sbm(table, plan_metrics.DIRECTION)
+            self.reported.emit(report)
             self.done.emit((table, results))
         except Exception as error:  # show any failure to the user
             self.failed.emit(str(error))
@@ -522,10 +789,451 @@ def _label(text: str, style: str = "", wrap: bool = False) -> QLabel:
     return label
 
 
+# A message box shows its text in bold; this keeps the explanations plain.
+PLAIN = 'style="font-weight: normal"'
+
+
+def load_message(report: LoadReport) -> str:
+    """Rich text that tells the user what the load changed, or "" if
+    nothing."""
+    parts = []
+    if report.repeats:
+        items = "".join(
+            f"<li>Kept {html.escape(kept)}. Left out: "
+            f"{html.escape(', '.join(copies))}</li>"
+            for kept, copies in report.repeats.items())
+        parts.append(
+            "<p><b>Same map in more than one file</b></p>"
+            f"<p {PLAIN}>{report.left_out} file(s) draw exactly the same "
+            "districts as another file, sometimes with different district "
+            "numbers. Copies would count one map more than once, so the app "
+            f"scores each map once.</p><ul {PLAIN}>{items}</ul>")
+    if report.split_vtds:
+        items = "".join(
+            f"<li>{html.escape(plan)}: {count} voting district(s)</li>"
+            for plan, count in report.split_vtds.items())
+        parts.append(
+            "<p><b>Voting districts split by a block plan</b></p>"
+            f"<p {PLAIN}>These block plans put parts of one voting "
+            "district in different districts. The app counts population, "
+            "counties and votes block by block, so each part counts in "
+            "its own district. Votes are shared among the parts by "
+            "population. Compactness uses whole voting districts, each in "
+            "the district with most of its people.</p>"
+            f"<ul {PLAIN}>{items}</ul>")
+    return "".join(parts)
+
+
 # --------------------------------------------------------------------------
-# Window
+# Windows
 # --------------------------------------------------------------------------
-class FrontierWindow(QMainWindow):
+class BaseDataDialog(QDialog):
+    """Ask for the base data that plans need, and say which file to get.
+
+    Shows a file only when the plans need it: the block file only for
+    block plans. The column choices stay folded away unless a guess fails.
+    """
+
+    def __init__(self, parent: QWidget | None = None,
+                 plans: PlanFiles | None = None,
+                 base: BaseData | None = None):
+        super().__init__(parent)
+        self.plans = plans
+        self.state = plans.state if plans else (base.state if base else None)
+        name = state_name(self.state) if self.state else "your state"
+        self.setWindowTitle(f"Base data for {name}")
+        self.setMinimumWidth(640)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        layout.addWidget(self._rich(self._intro(plans, name)))
+
+        if self.state == EXAMPLE_STATE and EXAMPLE_BASE_DATA.is_dir():
+            example = QPushButton(f"Use the example {name} files")
+            example.clicked.connect(
+                lambda: self._fill_from(example_base_data()))
+            layout.addWidget(example, 0, Qt.AlignLeft)
+
+        codes = self._file_codes(self.state)
+        _, self.shapesPath = self._file_row(
+            layout, SHAPES_FILE, codes,
+            "Shapes (*.zip *.shp *.gpkg *.geojson *.json)", self.set_shapes)
+        _, self.tablePath = self._file_row(
+            layout, TABLE_FILE, codes, "CSV files (*.csv *.txt)",
+            self.set_table)
+        blockRow, self.blockPath = self._file_row(
+            layout, BLOCK_FILE, codes,
+            "Census block data (*.zip *.csv)", self.set_block_table)
+        # Without plans to go by, the block file is offered but optional.
+        self.needs_blocks = plans is not None and plans.blocks
+        blockRow.setVisible(plans is None or plans.blocks)
+
+        self.combos = {role: QComboBox() for role in plan_metrics.ATTRIBUTE_ROLES}
+        layout.addLayout(self._columns_header())
+        self.columnsBox = QWidget()
+        form = QFormLayout(self.columnsBox)
+        for role, combo in self.combos.items():
+            form.addRow(ROLE_LABELS[role], combo)
+            combo.currentIndexChanged.connect(self._update_ok)
+        self.columnsBox.setVisible(False)
+        layout.addWidget(self.columnsBox)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.okButton = buttons.button(QDialogButtonBox.Ok)
+        if plans is not None:
+            self.okButton.setText("Measure plans")
+        layout.addWidget(buttons)
+
+        if base is not None:
+            self._fill_from(base)
+        self._update_ok()
+
+    def set_shapes(self, path: str):
+        try:
+            fields = list(pyogrio.read_info(path)["fields"])
+        except Exception as error:  # show any failure to the user
+            QMessageBox.warning(self, "Could not read shapes", str(error))
+            return
+        self.shapesPath.setText(path)
+        self._fill(self.combos["shapes_geoid"], "shapes_geoid", fields)
+        self._update_ok()
+
+    def set_table(self, path: str):
+        try:
+            columns = list(pd.read_csv(path, nrows=0).columns)
+        except Exception as error:  # show any failure to the user
+            QMessageBox.warning(self, "Could not read table", str(error))
+            return
+        self.tablePath.setText(path)
+        for role in plan_metrics.ATTRIBUTE_ROLES[1:]:
+            self._fill(self.combos[role], role, columns)
+        self._update_ok()
+
+    def set_block_table(self, path: str):
+        self.blockPath.setText(path)
+        self._update_ok()
+
+    def base_data(self) -> BaseData:
+        """What the user chose."""
+        return BaseData(
+            self.shapesPath.text(), self.tablePath.text(),
+            {role: combo.currentData() for role, combo in self.combos.items()},
+            self.blockPath.text() or None, state=self.state)
+
+    def show_columns(self, shown: bool):
+        self.columnsToggle.setChecked(shown)
+        self.columnsToggle.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
+        self.columnsBox.setVisible(shown)
+
+    @staticmethod
+    def _intro(plans: PlanFiles | None, name: str) -> str:
+        if plans is None:
+            return f"<p>The files the app measures plans with, for {name}.</p>"
+        unit = "census block" if plans.blocks else "voting district"
+        return (f"<p><b>{len(plans.paths)} plan file(s) for {name}</b>, "
+                f"by {unit}.</p><p>To measure them, the app needs these "
+                f"files for {name}. It remembers them for next time.</p>")
+
+    @staticmethod
+    def _file_codes(state: str | None) -> dict[str, str]:
+        """What fills in the file names in the hints."""
+        abbr = STATES[state][0] if state in STATES else "XX"
+        return {"fips": state or "SS", "abbr": abbr,
+                "abbr_lower": abbr.lower()}
+
+    @staticmethod
+    def _rich(text: str, style: str = "") -> QLabel:
+        label = _label(text, style, wrap=True)
+        label.setTextFormat(Qt.RichText)
+        return label
+
+    def _file_row(self, layout: QVBoxLayout, file: tuple[str, str],
+                  codes: dict[str, str], filter: str,
+                  choose: Callable[[str], None]) -> tuple[QWidget, QLineEdit]:
+        """A titled file picker with a hint that names the file to get."""
+        title, hint = file
+        row = QWidget()
+        rows = QVBoxLayout(row)
+        rows.setContentsMargins(0, 4, 0, 0)
+        rows.setSpacing(2)
+        rows.addWidget(_label(title, "font-weight: 600;"))
+        rows.addWidget(self._rich(hint.format(**codes), f"color: {MUTED};"))
+
+        path = QLineEdit()
+        path.setReadOnly(True)
+        path.setPlaceholderText("No file chosen")
+        browse = QPushButton("Choose…")
+
+        def pick():
+            chosen, _ = QFileDialog.getOpenFileName(self, title, "", filter)
+            if chosen:
+                choose(chosen)
+        browse.clicked.connect(pick)
+
+        picker = QHBoxLayout()
+        picker.addWidget(path, 1)
+        picker.addWidget(browse)
+        rows.addLayout(picker)
+        layout.addWidget(row)
+        return row, path
+
+    def _columns_header(self) -> QHBoxLayout:
+        self.columnsToggle = QToolButton()
+        self.columnsToggle.setText("Columns")
+        self.columnsToggle.setCheckable(True)
+        self.columnsToggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.columnsToggle.setArrowType(Qt.RightArrow)
+        self.columnsToggle.setStyleSheet("border: none; font-weight: 600;")
+        self.columnsToggle.toggled.connect(self.show_columns)
+        self.columnsNote = _label("", f"color: {MUTED};")
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 6, 0, 0)
+        header.addWidget(self.columnsToggle)
+        header.addWidget(self.columnsNote, 1)
+        return header
+
+    def _fill_from(self, base: BaseData):
+        self.set_shapes(base.shapes_path)
+        self.set_table(base.table_path)
+        for role, column in base.columns.items():
+            self.combos[role].setCurrentIndex(
+                self.combos[role].findData(column))
+        if base.block_table_path:
+            self.set_block_table(base.block_table_path)
+
+    def _fill(self, combo: QComboBox, role: str, columns: list[str]):
+        combo.blockSignals(True)
+        combo.clear()
+        guess = guess_column(columns, role)
+        if role == "county":
+            combo.addItem(COUNTY_FROM_GEOID, None)
+        elif guess is None:
+            # Blank, so the user must choose: not the first column.
+            combo.addItem("Choose a column", None)
+        for column in columns:
+            combo.addItem(column, column)
+        combo.setCurrentIndex(combo.findData(guess) if guess else 0)
+        combo.blockSignals(False)
+
+    def _columns_chosen(self) -> bool:
+        return all(combo.currentData() is not None
+                   for role, combo in self.combos.items() if role != "county")
+
+    def _update_ok(self, *_):
+        files = bool(self.shapesPath.text() and self.tablePath.text())
+        chosen = self._columns_chosen()
+        if files and not chosen:
+            self.columnsNote.setText("Choose which column holds each value.")
+            self.show_columns(True)
+        elif files:
+            self.columnsNote.setText("Found from the column names.")
+        else:
+            self.columnsNote.setText("")
+        blocks = bool(self.blockPath.text()) or not self.needs_blocks
+        self.okButton.setEnabled(files and chosen and blocks)
+
+
+class PlanLoading:
+    """Opening plans, for a QMainWindow to mix in.
+
+    Opening plans first looks at their first rows, to learn the state and
+    whether they assign census blocks. The app uses the base data saved for
+    that state, or asks for it. Then it reads, measures and scores the plans
+    off the UI thread, opens a FrontierWindow for them and closes this
+    window.
+    """
+
+    base: BaseData | None = None     # the base data in use
+    plans: PlanFiles | None = None   # the plans this window shows
+    _report: LoadReport | None = None
+
+    def _add_load_actions(self, toolbar: bool):
+        """The File menu, and optionally a toolbar with its main actions.
+        Files and folders dropped on the window open too."""
+        menu = self.menuBar().addMenu("&File")
+        self.openAction = menu.addAction("Open plans…", self.open_plans)
+        self.openAction.setShortcut(QKeySequence.Open)
+        self.folderAction = menu.addAction("Open plan folder…",
+                                           self.open_folder)
+        self.examplesAction = menu.addAction("Example plans",
+                                             self.load_examples)
+        menu.addSeparator()
+        self.baseAction = menu.addAction("Change base data…",
+                                         self.change_base_data)
+        self.examplesAction.setEnabled(
+            EXAMPLE_PLANS.is_dir() and EXAMPLE_BASE_DATA.is_dir())
+        self.baseAction.setEnabled(self.plans is not None)
+        if toolbar:
+            bar = self.addToolBar("Plans")
+            bar.setMovable(False)
+            bar.addAction(self.openAction)
+            bar.addAction(self.folderAction)
+            bar.addAction(self.examplesAction)
+        self.setAcceptDrops(True)
+
+    def open_plans(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Open plans", "", "CSV files (*.csv)")
+        if paths:
+            self.open_paths(paths)
+
+    def open_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Open plan folder")
+        if folder:
+            self.open_paths([folder])
+
+    def open_paths(self, paths: list[str]):
+        """Open plan files, or folders of them: get the base data they
+        need, then load them."""
+        found = csv_paths(paths)
+        if not found:
+            QMessageBox.warning(self, "No plans",
+                                "There are no CSV files in what you opened.")
+            return
+        try:
+            plans = plan_files(found)
+        except (ValueError, OSError) as error:
+            QMessageBox.warning(self, "Could not open plans", str(error))
+            return
+        base = self._base_for(plans)
+        if base is not None:
+            self._start_loading(plans, base)
+
+    def change_base_data(self):
+        """Choose other base data for the plans shown, and measure them
+        again."""
+        base = self._ask_base_data(self.plans, self.base)
+        if base is not None:
+            self._start_loading(self.plans, base)
+
+    def load_examples(self):
+        example = example_base_data()
+        # Not saved: it would replace the user's own Pennsylvania choice.
+        self._start_loading(example_plans(),
+                            self.base if self.base == example else example,
+                            remember=False)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.open_paths([url.toLocalFile() for url in event.mimeData().urls()])
+
+    def _base_for(self, plans: PlanFiles) -> BaseData | None:
+        """The base data saved for the plans' state, or the user's choice.
+        None if the user cancels."""
+        saved = saved_base_data(plans.state)
+        if saved is not None and saved.fits(plans):
+            # Same files as the base data in use: keep that, it is read.
+            return self.base if self.base == saved else saved
+        return self._ask_base_data(plans, saved)
+
+    def _ask_base_data(self, plans: PlanFiles,
+                       base: BaseData | None) -> BaseData | None:
+        dialog = BaseDataDialog(self, plans, base)
+        if dialog.exec_() != QDialog.Accepted:
+            return None
+        return dialog.base_data()
+
+    def _start_loading(self, plans: PlanFiles, base: BaseData,
+                       remember: bool = True):
+        """Load ``plans`` with ``base``. ``remember`` saves the base data
+        for the state once the load works."""
+        self._loading = (plans, base, remember)
+        self._progress = QProgressDialog(
+            f"Reading base data, then measuring and scoring "
+            f"{len(plans.paths)} plan file(s)…", None, 0, 0, self)
+        self._progress.setWindowModality(Qt.WindowModal)
+        self._progress.show()
+
+        self._report = None
+        self._loader = PlanLoader(plans.paths, base)
+        self._loader.reported.connect(self._set_report)
+        self._loader.done.connect(self._loaded)
+        self._loader.failed.connect(self._load_failed)
+        self._loader.start()
+
+    def _set_report(self, report: LoadReport):
+        self._report = report
+
+    def _loaded(self, loaded: tuple[pd.DataFrame, pd.DataFrame]):
+        self._progress.close()
+        plans, base, remember = self._loading
+        if remember:
+            save_base_data(base)
+        table, results = loaded
+        window = FrontierWindow(
+            results, metrics=_higher_is_better(plan_metrics.DIRECTION),
+            display_names=PLAN_METRIC_NAMES,
+            county_methods=_higher_is_better(plan_metrics.COUNTY_SPLIT_DIRECTION),
+            rescore=sbm_rescorer(table), report=self._report,
+            base=base, plans=plans)
+        # Keep a reference, or Python deletes the new window.
+        QApplication.instance().frontier_window = window
+        window.show()
+        self.close()
+
+        message = load_message(self._report) if self._report else ""
+        if message:
+            QMessageBox.information(window, "About the loaded plans", message)
+
+    def _load_failed(self, message: str):
+        """Say what went wrong, and offer to choose other base data."""
+        self._progress.close()
+        plans, base, _remember = self._loading
+        box = QMessageBox(QMessageBox.Warning, "Could not load plans",
+                          message, QMessageBox.Close, self)
+        other = box.addButton("Choose other base data…",
+                              QMessageBox.ActionRole)
+        box.exec_()
+        if box.clickedButton() is other:
+            new = self._ask_base_data(plans, base)
+            if new is not None:
+                self._start_loading(plans, new)
+
+
+class StartWindow(PlanLoading, QMainWindow):
+    """The first window: what the app does, and buttons to open plans."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(TITLE)
+
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(32, 28, 32, 28)
+        layout.setSpacing(12)
+        layout.addWidget(_label(TITLE, "font-size: 22px; font-weight: 600;"))
+        # No text color: the system's own follows light and dark mode.
+        text = _label(START_TEXT, "font-size: 14px;", wrap=True)
+        text.setTextFormat(Qt.RichText)
+        layout.addWidget(text)
+
+        self._add_load_actions(toolbar=False)
+        self.openButton = QPushButton("Open plans…")
+        self.openButton.clicked.connect(self.open_plans)
+        self.folderButton = QPushButton("Open plan folder…")
+        self.folderButton.clicked.connect(self.open_folder)
+        self.examplesButton = QPushButton("Example plans")
+        self.examplesButton.clicked.connect(self.load_examples)
+        self.examplesButton.setEnabled(self.examplesAction.isEnabled())
+        buttons = QHBoxLayout()
+        for button in (self.openButton, self.folderButton,
+                       self.examplesButton):
+            button.setStyleSheet("font-size: 14px; padding: 6px 16px;")
+            buttons.addWidget(button)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        layout.addStretch(1)
+
+        self.setCentralWidget(body)
+        self.resize(760, 420)
+
+
+class FrontierWindow(PlanLoading, QMainWindow):
     """The app window: layout from dea_frontier_app_qt.ui, behavior from here."""
 
     def __init__(
@@ -536,9 +1244,12 @@ class FrontierWindow(QMainWindow):
         display_names: dict[str, str] | None = None,
         orientation: str = "input",
         n_default: int = 10,
-        title: str = "DEA Frontier of Prospective Redistricting Plans",
+        title: str = TITLE,
         county_methods: dict[str, bool] | None = None,
         rescore: Callable[[dict[str, bool]], pd.DataFrame] | None = None,
+        report: LoadReport | None = None,
+        base: BaseData | None = None,
+        plans: PlanFiles | None = None,
     ):
         """
         county_methods : {column: higher_is_better} of county-split measures
@@ -546,6 +1257,9 @@ class FrontierWindow(QMainWindow):
         rescore : function that takes a metrics dict like ``metrics`` and
             returns new results for it. Needed to switch county measures.
         The county-split dropdown is hidden unless both are given.
+        report : what happened while loading the plans, for the overview.
+        base : the base data the plans were measured with, for later loads.
+        plans : the plan files shown, to measure again with other base data.
         """
         super().__init__()
         # Creates every widget in the .ui file as an attribute of this
@@ -557,7 +1271,10 @@ class FrontierWindow(QMainWindow):
         self.orientation = orientation
         self.county_methods = county_methods or {}
         self.rescore = rescore
-        self.selected: str | None = None   # plan shown in the side panel
+        self.report = report
+        self.base = base
+        self.plans = plans
+        self.selected: str | None = None   # plan shown under the chart
         self._axes = None                  # (x, y) last drawn
         # Visible part of each axis, as shares of its metric's full view
         # (0 = worst end, 1 = best end). Kept when the metrics change, so
@@ -583,10 +1300,24 @@ class FrontierWindow(QMainWindow):
         # show real values (0.004), not rescaled ones with a "(x0.001)" label
         for side in ("bottom", "left"):
             self.plot.getAxis(side).enableAutoSIPrefix(False)
-        self.plot.addLegend(offset=(10, -10), labelTextColor=INK,
-                            brush=pg.mkBrush(255, 255, 255, 230), pen=pg.mkPen(RULE))
+        # The legend goes in a row below the chart, not on it. The axes put
+        # the worst plans in the lower-left corner, where a legend inside
+        # the chart would hide them. PlotItem adds named items to .legend.
+        self.plot.legend = pg.LegendItem(colCount=4, labelTextColor=INK)
+        self.plot.layout.addItem(self.plot.legend, 4, 1)
         # Remember the zoom whenever the user scrolls, drags or resets it
         self.plot.getViewBox().sigRangeChanged.connect(self._view_changed)
+
+        # Under the chart: the selected plan's name, status and score
+        strip = QHBoxLayout(self.planStrip)
+        strip.setContentsMargins(8, 0, 8, 4)
+        self.stripName = _label("")
+        self.stripName.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.stripBadge = _label("")
+        self.stripScore = _label("", f"color: {MUTED};")
+        for widget in (self.stripName, self.stripBadge, self.stripScore):
+            strip.addWidget(widget)
+        strip.addStretch(1)
 
         # Chart gets 2/3 of the width, side panel 1/3
         self.splitter.setStretchFactor(0, 2)
@@ -600,10 +1331,7 @@ class FrontierWindow(QMainWindow):
         self.showOthers.toggled.connect(self.redraw)
         self.showLine.toggled.connect(self.redraw)
 
-        toolbar = self.addToolBar("Plans")
-        toolbar.addAction("Load plan files…", self.load_files)
-        toolbar.addAction("Load plan folder…", self.load_folder)
-        self._loader: PlanLoader | None = None
+        self._add_load_actions(toolbar=True)
 
         self.redraw()
         self.update_panel()
@@ -694,49 +1422,6 @@ class FrontierWindow(QMainWindow):
             self._drawing = False
         self.redraw()
         self.update_panel()
-
-    # ---- loading real plans --------------------------------------------
-    def load_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(
-            self, "Load plan files", "", "CSV files (*.csv)")
-        if paths:
-            self._start_loading(paths)
-
-    def load_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Load plan folder")
-        paths = [str(p) for p in Path(folder).glob("*.csv")] if folder else []
-        if paths:
-            self._start_loading(paths)
-        elif folder:
-            QMessageBox.warning(self, "No plans", f"No CSV files in {folder}")
-
-    def _start_loading(self, paths: list[str]):
-        self._progress = QProgressDialog(
-            f"Measuring and scoring {len(paths)} plan file(s)…", None, 0, 0, self)
-        self._progress.setWindowModality(Qt.WindowModal)
-        self._progress.show()
-
-        self._loader = PlanLoader(paths)
-        self._loader.done.connect(self._loaded)
-        self._loader.failed.connect(self._load_failed)
-        self._loader.start()
-
-    def _loaded(self, loaded: tuple[pd.DataFrame, pd.DataFrame]):
-        self._progress.close()
-        table, results = loaded
-        window = FrontierWindow(
-            results, metrics=_higher_is_better(plan_metrics.DIRECTION),
-            display_names=PLAN_METRIC_NAMES,
-            county_methods=_higher_is_better(plan_metrics.COUNTY_SPLIT_DIRECTION),
-            rescore=sbm_rescorer(table))
-        # Keep a reference, or Python deletes the new window.
-        QApplication.instance().frontier_window = window
-        window.show()
-        self.close()
-
-    def _load_failed(self, message: str):
-        self._progress.close()
-        QMessageBox.warning(self, "Could not load plans", message)
 
     # ---- selection ------------------------------------------------------
     def select(self, plan_id: str | None):
@@ -874,18 +1559,16 @@ class FrontierWindow(QMainWindow):
 
     # ---- side panel -----------------------------------------------------
     def update_panel(self):
-        """Rebuild the side panel for the selected plan."""
+        """Show the selected plan under the chart, and rebuild the side
+        panel: an overview, or the selected plan's metrics."""
+        self._update_strip()
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(4)
 
         if self.selected is None:
-            layout.addWidget(_label("Click a plan", "font-size: 17px; font-weight: 600;"))
-            layout.addWidget(_label(
-                "Click any point to see its metrics, how it ranks against the "
-                "other plans, and which frontier plans beat it.",
-                f"color: {MUTED};", wrap=True))
+            self._fill_overview(layout)
         else:
             self._fill_panel(layout)
 
@@ -899,13 +1582,77 @@ class FrontierWindow(QMainWindow):
         if old is not None:
             old.deleteLater()
 
+    def _selected_row(self) -> pd.Series | None:
+        r = self.results
+        match = r[r[self.id_col].astype(str) == self.selected]
+        return None if match.empty else match.iloc[0]
+
+    def _update_strip(self):
+        row = None if self.selected is None else self._selected_row()
+        if row is None:
+            self.stripName.setText("Click a point to see a plan.")
+            self.stripName.setStyleSheet(f"color: {MUTED}; font-size: 14px;")
+            self.stripBadge.hide()
+            self.stripScore.hide()
+            return
+
+        status = row["DEA_Status"]
+        self.stripName.setText(self.selected)
+        self.stripName.setStyleSheet("font-size: 15px; font-weight: 600;")
+        self.stripBadge.setText(STATUS_LABELS.get(status, status))
+        self.stripBadge.setStyleSheet(
+            f"background: {STATUS_COLORS.get(status, MUTED)}; color: white; "
+            "border-radius: 9px; padding: 2px 10px; font-size: 12px;")
+        self.stripScore.setText(f"DEA score {row['DEA_Score']:.3f}")
+        self.stripBadge.show()
+        self.stripScore.show()
+
+    def _fill_overview(self, layout: QVBoxLayout):
+        """Counts for the whole set of plans, and each metric's range."""
+        r = self.results
+        n_eff = int(r["DEA_Efficient"].sum())
+        layout.addWidget(_label("Overview", "font-size: 17px; font-weight: 600;"))
+        layout.addWidget(_label(
+            f"{len(r)} plans, {n_eff} on the DEA frontier", "font-size: 14px;"))
+
+        if self.report is not None:
+            lines = [f"{self.report.files} file(s) loaded"]
+            if self.report.left_out:
+                lines.append(f"{self.report.left_out} copies of other plans "
+                             "left out")
+            if self.report.split_vtds:
+                split = sum(self.report.split_vtds.values())
+                lines.append(f"{split} voting district(s) split by block plans")
+            if self.base is not None:
+                lines.append(f"Base data: {self.base.describe()}")
+            layout.addWidget(_label("\n".join(lines), f"color: {MUTED};",
+                                    wrap=True))
+        layout.addSpacing(12)
+
+        layout.addWidget(_label("Metric ranges", "font-weight: 600;"))
+        small = f"color: {MUTED}; font-size: 12px;"
+        for col, higher_better in self.metrics.items():
+            values = r[col].astype(float)
+            best, worst = ((values.max(), values.min()) if higher_better
+                           else (values.min(), values.max()))
+            layout.addSpacing(4)
+            layout.addWidget(_label(
+                f"{self.names.get(col, col)} {'↑' if higher_better else '↓'}"))
+            layout.addWidget(_label(
+                f"best {fmt(best)} · median {fmt(values.median())} · "
+                f"worst {fmt(worst)}", small))
+        layout.addSpacing(12)
+
+        layout.addWidget(_label(
+            "Click a point to see how that plan compares with the others.",
+            f"color: {MUTED};", wrap=True))
+
     def _fill_panel(self, layout: QVBoxLayout):
-        r, id_col = self.results, self.id_col
-        match = r[r[id_col].astype(str) == self.selected]
-        if match.empty:
+        r = self.results
+        row = self._selected_row()
+        if row is None:
             layout.addWidget(_label(f"{self.selected} not found."))
             return
-        row = match.iloc[0]
         status = row["DEA_Status"]
         color = STATUS_COLORS.get(status, MUTED)
         efficient = row["DEA_Efficient"] == 1
@@ -913,17 +1660,9 @@ class FrontierWindow(QMainWindow):
         has_peers = "DEA_Peers" in r.columns
         targets = frontier_targets(row, self.metrics, self.orientation)
 
-        # Header: plan id, status badge, score
-        header = QHBoxLayout()
-        header.addWidget(_label(self.selected, "font-size: 18px; font-weight: 600;"))
-        header.addWidget(_label(STATUS_LABELS.get(status, status),
-                                f"background: {color}; color: white; "
-                                        "border-radius: 9px; padding: 2px 10px; "
-                                        "font-size: 12px;"))
-        header.addStretch(1)
-        layout.addLayout(header)
-        layout.addWidget(_label(f"DEA score {row['DEA_Score']:.3f}", f"color: {MUTED};"))
-        layout.addSpacing(12)
+        layout.addWidget(_label("How this plan compares",
+                                "font-size: 17px; font-weight: 600;"))
+        layout.addSpacing(8)
 
         # One block per metric: value, percentile bar, frontier target
         for col, higher_better in self.metrics.items():
@@ -1011,15 +1750,29 @@ def show_app(results: pd.DataFrame, **kwargs) -> int:
     orientation, n_default, title, county_methods, rescore. Returns Qt's
     exit code.
     """
+    app = _application()
+    window = FrontierWindow(results, **kwargs)
+    window.show()
+    return app.exec_()
+
+
+def show_start() -> int:
+    """Open the start window, where the user loads plan files, and wait
+    until the app is closed. Returns Qt's exit code."""
+    app = _application()
+    window = StartWindow()
+    window.show()
+    return app.exec_()
+
+
+def _application() -> QApplication:
     app = QApplication.instance()
     if app is None:
         # sharper text on high-resolution screens
         QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
         app = QApplication(sys.argv)
-    window = FrontierWindow(results, **kwargs)
-    window.show()
-    return app.exec_()
+    return app
 
 
 # --------------------------------------------------------------------------
@@ -1027,13 +1780,16 @@ def show_app(results: pd.DataFrame, **kwargs) -> int:
 # --------------------------------------------------------------------------
 def main():
     p = argparse.ArgumentParser(description="Interactive DEA frontier explorer")
-    p.add_argument("--csv", help="metrics table (one row per plan); omit to use mock data")
+    p.add_argument("--csv", help="metrics table (one row per plan); "
+                   "omit to start by loading plan files")
     p.add_argument("--id-col", default="Plan_ID")
     p.add_argument("--orientation", choices=["input", "output"], default="input")
     p.add_argument("--n", type=int, default=10, help="plans closest to the frontier to show")
     args = p.parse_args()
+    if not args.csv:
+        sys.exit(show_start())
 
-    df = pd.read_csv(args.csv) if args.csv else make_mock_metrics()
+    df = pd.read_csv(args.csv)
     results = run_dea(df, id_col=args.id_col, orientation=args.orientation)
 
     # Offer the county-split measures this table has

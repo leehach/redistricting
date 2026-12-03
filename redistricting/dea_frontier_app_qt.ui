@@ -265,19 +265,49 @@
       <property name="childrenCollapsible">
        <bool>false</bool>
       </property>
-      <widget class="PlotWidget" name="plotWidget">
+      <widget class="QWidget" name="chartPane">
        <property name="sizePolicy">
         <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
          <horstretch>2</horstretch>
          <verstretch>1</verstretch>
         </sizepolicy>
        </property>
-       <property name="minimumSize">
-        <size>
-         <width>500</width>
-         <height>400</height>
-        </size>
-       </property>
+       <layout class="QVBoxLayout" name="chartLayout">
+        <property name="spacing">
+         <number>6</number>
+        </property>
+        <property name="leftMargin">
+         <number>0</number>
+        </property>
+        <property name="topMargin">
+         <number>0</number>
+        </property>
+        <property name="rightMargin">
+         <number>0</number>
+        </property>
+        <property name="bottomMargin">
+         <number>0</number>
+        </property>
+        <item>
+         <widget class="PlotWidget" name="plotWidget">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+            <horstretch>0</horstretch>
+            <verstretch>1</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>500</width>
+            <height>400</height>
+           </size>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QWidget" name="planStrip"/>
+        </item>
+       </layout>
       </widget>
       <widget class="QScrollArea" name="panelScroll">
        <property name="sizePolicy">

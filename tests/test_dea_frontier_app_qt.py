@@ -17,6 +17,10 @@ If PyQt5 or pyqtgraph is missing, the whole file is skipped.
 """
 
 import os
+import socket
+import warnings
+import zipfile
+from types import SimpleNamespace
 
 # Must be set before Qt starts: draw into memory instead of on screen.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -30,25 +34,39 @@ pytest.importorskip("pyqtgraph")
 
 import pyqtgraph as pg
 from PyQt5 import sip
-from PyQt5.QtCore import QEvent
-from PyQt5.QtWidgets import QApplication, QLabel, QPushButton
+from PyQt5.QtCore import QEvent, QSettings
+from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QToolBar
 
 from redistricting import dea_frontier_app_qt as app_module
 from redistricting import plan_metrics
 from redistricting.DEA import dea
 from redistricting.dea_frontier_app_qt import (
     DEFAULT_METRICS,
+    EXAMPLE_COLUMNS,
     MOCK_COUNTY_METHODS,
     STATUS_LABELS,
+    BaseData,
+    BaseDataDialog,
     FrontierWindow,
+    LoadReport,
+    PlanFiles,
     PlanLoader,
+    StartWindow,
+    csv_paths,
     fmt,
+    example_base_data,
     frontier_targets,
+    guess_column,
+    load_message,
     make_mock_metrics,
     near_frontier,
     off_frontier,
     pareto_2d,
+    plan_files,
+    read_blocks,
     run_dea,
+    save_base_data,
+    saved_base_data,
     sbm_rescorer,
     score_sbm,
     staircase,
@@ -182,6 +200,15 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def settings(tmp_path, monkeypatch):
+    """Keep saved base data in a temporary file, not the user's own
+    settings."""
+    path = str(tmp_path / "settings.ini")
+    monkeypatch.setattr(app_module, "_settings",
+                        lambda: QSettings(path, QSettings.IniFormat))
+
+
 @pytest.fixture
 def mock_results():
     return run_dea(make_mock_metrics())
@@ -217,6 +244,12 @@ def legend_names(w):
 
 def panel_texts(w):
     return [label.text() for label in w.panelScroll.widget().findChildren(QLabel)]
+
+
+def strip_texts(w):
+    """The visible text in the plan strip under the chart."""
+    return [label.text() for label in (w.stripName, w.stripBadge, w.stripScore)
+            if label.isVisibleTo(w)]
 
 
 def peer_buttons(w):
@@ -351,17 +384,47 @@ def test_selected_plan_is_ringed_and_labelled(line_window):
 
 
 # ---- side panel ----------------------------------------------------------
-def test_panel_starts_with_instructions(window):
-    assert "Click a plan" in panel_texts(window)
+def test_starts_with_overview_and_click_hint(window):
+    assert "Overview" in panel_texts(window)
+    assert strip_texts(window) == ["Click a point to see a plan."]
     assert peer_buttons(window) == []
+
+
+def test_overview_counts_and_ranges(line_window, line_results):
+    texts = panel_texts(line_window)
+    n_eff = int(line_results["DEA_Efficient"].sum())
+    assert f"{len(line_results)} plans, {n_eff} on the DEA frontier" in texts
+
+    # Goodness: higher is better, so best is the max
+    good = line_results["Good"]
+    assert (f"best {fmt(good.max())} · median {fmt(good.median())} · "
+            f"worst {fmt(good.min())}") in texts
+    # Badness: lower is better, so best is the min
+    bad = line_results["Bad"]
+    assert (f"best {fmt(bad.min())} · median {fmt(bad.median())} · "
+            f"worst {fmt(bad.max())}") in texts
+
+
+def test_overview_shows_load_report(qapp, line_results):
+    report = LoadReport(files=6, split_vtds={"b": 14},
+                        repeats={"a": ["a_copy"]})
+    w = FrontierWindow(line_results, metrics=LINE_METRICS, report=report)
+    try:
+        assert ("6 file(s) loaded\n1 copies of other plans left out\n"
+                "14 voting district(s) split by block plans") in panel_texts(w)
+    finally:
+        w.close()
+
+
+def test_strip_for_inefficient_plan(line_window):
+    line_window.select("P4")
+    assert strip_texts(line_window) == ["P4", "off frontier", "DEA score 0.333"]
 
 
 def test_panel_for_inefficient_plan(line_window):
     line_window.select("P4")
     texts = panel_texts(line_window)
-    assert "P4" in texts
-    assert "off frontier" in texts
-    assert "DEA score 0.333" in texts
+    assert "How this plan compares" in texts
     # P4 needs Badness 1 to reach the frontier; Goodness is already there
     assert "frontier target 1" in texts
     assert sum(t.startswith("frontier target") for t in texts) == 1
@@ -380,7 +443,7 @@ def test_panel_for_efficient_plan(window, mock_results):
     plan = first_efficient(mock_results)
     window.select(plan)
     texts = panel_texts(window)
-    assert "on frontier" in texts
+    assert "on frontier" in strip_texts(window)
     assert any("on the DEA frontier" in t for t in texts)
     assert not any(t.startswith("frontier target") for t in texts)
     assert peer_buttons(window) == []
@@ -405,7 +468,7 @@ def test_clicking_peer_selects_it(qapp, line_window):
     button.click()
     qapp.processEvents()
     assert line_window.selected == peer
-    assert peer in panel_texts(line_window)
+    assert peer in strip_texts(line_window)
 
 
 def test_clicking_peers_repeatedly_does_not_crash(qapp, window, mock_results):
@@ -427,7 +490,8 @@ def test_clicking_peers_repeatedly_does_not_crash(qapp, window, mock_results):
 def test_deselect(line_window):
     line_window.select("P4")
     line_window.select(None)
-    assert "Click a plan" in panel_texts(line_window)
+    assert "Overview" in panel_texts(line_window)
+    assert strip_texts(line_window) == ["Click a point to see a plan."]
     assert not [i for i in line_window.plot.items if isinstance(i, pg.TextItem)]
 
 
@@ -461,7 +525,7 @@ def test_weak_plans_drawn_as_own_group(window, mock_results):
 
 def test_panel_for_weak_plan(window, mock_results):
     window.select(first_weak(mock_results))
-    assert "on frontier (weak)" in panel_texts(window)
+    assert "on frontier (weak)" in strip_texts(window)
 
 
 # ---- zoom ----------------------------------------------------------------
@@ -680,6 +744,18 @@ def test_sbm_rescorer_swaps_county_measure(plan_table):
     assert efficient_of(rescore({**with_hhi, "county_hhi": False}), "p4") == 0
 
 
+def ready_base(geounits, blocks=None):
+    """Base data that is already read, so PlanLoader reads no files."""
+    return BaseData("shapes.zip", "table.csv", dict(EXAMPLE_COLUMNS),
+                    geounits=geounits, blocks=blocks)
+
+
+def loading(geounits, remember=False):
+    """What PlanLoading._start_loading records, for calling _loaded."""
+    plans = PlanFiles(["p1.csv"], "42", blocks=False)
+    return plans, ready_base(geounits), remember
+
+
 def test_plan_loader_measures_every_county_measure(
         geounits, plans, tmp_path, monkeypatch):
     # One "GEOID20,District" file per plan, as Dave's Redistricting App
@@ -689,9 +765,7 @@ def test_plan_loader_measures_every_county_measure(
         path = tmp_path / f"{name}.csv"
         plans[name].rename("District").rename_axis("GEOID20").to_csv(path)
         paths.append(str(path))
-    monkeypatch.setattr(PlanLoader, "_geounits", geounits)
-
-    loader = PlanLoader(paths)
+    loader = PlanLoader(paths, ready_base(geounits))
     done, failed = [], []
     loader.done.connect(done.append)
     loader.failed.connect(failed.append)
@@ -705,8 +779,10 @@ def test_plan_loader_measures_every_county_measure(
 
 
 def test_loaded_window_rescores_real_plans(qapp, window, plan_table,
-                                           monkeypatch):
+                                           geounits, monkeypatch):
     monkeypatch.setattr(window, "_progress", QLabel(), raising=False)
+    monkeypatch.setattr(window, "_loading", loading(geounits),
+                        raising=False)
     # A failed rescore opens a modal warning, which would hang the test
     # with no screen. Record it instead.
     warnings = []
@@ -729,3 +805,503 @@ def test_loaded_window_rescores_real_plans(qapp, window, plan_table,
     finally:
         w.close()
         del qapp.frontier_window
+
+
+def test_plan_loader_notes_split_vtds_in_block_plans(
+        geounits, tmp_path, monkeypatch):
+    # Two blocks per geounit, each with half its people. In plan
+    # "blocks", g3's blocks are in districts 2 and 1, so g3 is split.
+    blocks = [f"4200100000000{i:02d}" for i in range(8)]
+    table = plan_metrics.blocks_from_table(pd.DataFrame({
+        "block": blocks,
+        "vtd": [g for g in geounits.index for _ in range(2)],
+        "population": [p / 2 for p in geounits["population"] for _ in range(2)],
+    }))
+    path = tmp_path / "blocks.csv"
+    pd.DataFrame({"GEOID20": blocks,
+                  "District": ["1", "1", "2", "2", "2", "1", "2", "2"]}
+                 ).to_csv(path, index=False)
+    loader = PlanLoader([str(path)], ready_base(geounits, table))
+    done, failed, reported = [], [], []
+    loader.done.connect(done.append)
+    loader.failed.connect(failed.append)
+    loader.reported.connect(reported.append)
+    loader.run()
+
+    assert failed == []
+    assert reported == [LoadReport(files=1, split_vtds={"blocks": 1})]
+    # Counted by block: district 1 has 100 + 75 = 175 of 400 people, not
+    # the 200 of whole voting districts.
+    table, _results = done[0]
+    assert table.loc["blocks", "max_pop_deviation"] == pytest.approx(12.5)
+
+
+def test_plan_loader_reports_repeated_plans(
+        geounits, plans, tmp_path, monkeypatch):
+    paths = []
+    copies = plans.assign(p1_copy=plans["p1"].map({1: 2, 2: 1}))
+    for name in copies.columns:
+        path = tmp_path / f"{name}.csv"
+        copies[name].rename("District").rename_axis("GEOID20").to_csv(path)
+        paths.append(str(path))
+    loader = PlanLoader(paths, ready_base(geounits))
+    done, reported = [], []
+    loader.done.connect(done.append)
+    loader.reported.connect(reported.append)
+    loader.run()
+
+    (report,) = reported
+    assert report == LoadReport(files=6, repeats={"p1": ["p1_copy"]})
+    assert "p1_copy" not in set(done[0][1]["Plan_ID"])
+
+
+def test_load_message_explains_copies_and_splits():
+    message = load_message(LoadReport(
+        files=4, split_vtds={"blocks": 14}, repeats={"a": ["b", "c"]}))
+    assert "Same map in more than one file" in message
+    assert "2 file(s) draw exactly the same districts" in message
+    assert "Kept a. Left out: b, c" in message
+    assert "blocks: 14 voting district(s)" in message
+
+
+def test_load_message_is_empty_when_nothing_changed():
+    assert load_message(LoadReport(files=3)) == ""
+
+
+def test_load_message_escapes_plan_names():
+    message = load_message(LoadReport(files=2, repeats={"a<b": ["c&d"]}))
+    assert "a&lt;b" in message and "c&amp;d" in message
+
+
+# ---- start window --------------------------------------------------------
+def test_start_window_explains_and_offers_the_examples(qapp, monkeypatch):
+    started = []
+    w = StartWindow()
+    monkeypatch.setattr(w, "_start_loading",
+                        lambda *args, **kwargs: started.append((args, kwargs)))
+    try:
+        text = " ".join(label.text() for label in w.findChildren(QLabel))
+        assert "Precinct Assignment" in text
+        assert w.examplesButton.isEnabled()
+        assert not w.baseAction.isEnabled()   # no plans yet
+        w.examplesButton.click()
+
+        ((plans, base), kwargs), = started
+        assert len(plans.paths) == 50
+        assert all(p.endswith(".csv") for p in plans.paths)
+        assert base == example_base_data()
+        assert kwargs == {"remember": False}
+    finally:
+        w.close()
+
+
+def test_start_window_opens_a_frontier_window_when_loaded(
+        qapp, plan_table, geounits, monkeypatch):
+    w = StartWindow()
+    monkeypatch.setattr(w, "_progress", QLabel(), raising=False)
+    w._loading = loading(geounits)
+    shown = []
+    monkeypatch.setattr(app_module.QMessageBox, "information",
+                        lambda *args: shown.append(args[2]))
+    w._set_report(LoadReport(files=5, repeats={"p1": ["p1_copy"]}))
+
+    w._loaded((plan_table, score_sbm(plan_table, plan_metrics.DIRECTION)))
+    new = qapp.frontier_window
+    try:
+        assert isinstance(new, FrontierWindow)
+        assert new.report.left_out == 1
+        assert new.plans.state == "42"
+        assert new.baseAction.isEnabled()
+        assert "Same map in more than one file" in shown[0]
+    finally:
+        new.close()
+        del qapp.frontier_window
+
+
+# ---- opening plans -------------------------------------------------------
+PA_PLAN = "GEOID20,District\n42001000010,1\n42001000020,2\n"
+PA_BLOCK_PLAN = "GEOID20,District\n420010301011000,1\n"
+
+
+def write_plan(folder, name, text=PA_PLAN):
+    path = folder / f"{name}.csv"
+    path.write_text(text)
+    return str(path)
+
+
+def test_plan_files_reads_state_and_geounit(tmp_path):
+    vtd = write_plan(tmp_path, "a")
+    block = write_plan(tmp_path, "b", PA_BLOCK_PLAN)
+    assert plan_files([vtd]) == PlanFiles([vtd], "42", blocks=False)
+    plans = plan_files([block, vtd])
+    assert plans.blocks
+    assert plans.paths == [vtd, block]
+    assert plans.state_name == "Pennsylvania"
+
+
+def test_csv_paths_takes_csv_files_and_folders(tmp_path):
+    folder = tmp_path / "plans"
+    folder.mkdir()
+    b, a = write_plan(folder, "b"), write_plan(folder, "a")
+    (folder / "notes.txt").write_text("not a plan")
+    c = write_plan(tmp_path, "c")
+    assert csv_paths([str(folder), c, str(folder / "notes.txt")]) == [a, b, c]
+
+
+@pytest.fixture
+def opener(qapp, monkeypatch):
+    """A start window that records what opening plans does: the dialogs it
+    shows, the loads it starts and its warnings. ``answer`` sets what the
+    base data dialog does when shown."""
+    w = StartWindow()
+    record = SimpleNamespace(window=w, dialogs=[], started=[], warnings=[],
+                             answer=lambda dialog: False)
+
+    def exec_(dialog):
+        record.dialogs.append(dialog)
+        accepted = record.answer(dialog)
+        return app_module.QDialog.Accepted if accepted \
+            else app_module.QDialog.Rejected
+    monkeypatch.setattr(BaseDataDialog, "exec_", exec_)
+    monkeypatch.setattr(w, "_start_loading",
+                        lambda plans, base, **_: record.started.append(
+                            (plans, base)))
+    monkeypatch.setattr(app_module.QMessageBox, "warning",
+                        lambda *args: record.warnings.append(args[2]))
+    yield record
+    w.close()
+
+
+def dialog_text(dialog):
+    return " ".join(label.text() for label in dialog.findChildren(QLabel))
+
+
+def test_open_asks_for_base_data_then_loads(opener, geounits, tmp_path):
+    plan = write_plan(tmp_path, "a")
+    shapes, table = write_base_files(geounits, tmp_path)
+
+    def choose(dialog):
+        dialog.set_shapes(shapes)
+        dialog.set_table(table)
+        return dialog.okButton.isEnabled()
+    opener.answer = choose
+    opener.window.open_paths([plan])
+
+    (dialog,) = opener.dialogs
+    assert "1 plan file(s) for Pennsylvania" in dialog_text(dialog)
+    assert dialog.okButton.text() == "Measure plans"
+    ((plans, base),) = opener.started
+    assert plans.paths == [plan]
+    assert (base.state, base.shapes_path, base.table_path) == \
+        ("42", shapes, table)
+    # Saved only once the load works, in _loaded
+    assert saved_base_data("42") is None
+
+
+def test_open_uses_saved_base_data_without_asking(opener, geounits, tmp_path):
+    shapes, table = write_base_files(geounits, tmp_path)
+    saved = BaseData(shapes, table, dict(EXAMPLE_COLUMNS), state="42")
+    save_base_data(saved)
+    folder = tmp_path / "plans"
+    folder.mkdir()
+    plan = write_plan(folder, "a")
+    opener.window.open_paths([str(folder)])
+    assert opener.dialogs == []
+    ((plans, base),) = opener.started
+    assert plans.paths == [plan]
+    assert base == saved
+
+
+def test_folder_buttons_open_a_folder(opener, tmp_path, monkeypatch):
+    folder = tmp_path / "plans"
+    folder.mkdir()
+    plan = write_plan(folder, "a")
+    save_base_data(BaseData(plan, plan, dict(EXAMPLE_COLUMNS), state="42"))
+    monkeypatch.setattr(app_module.QFileDialog, "getExistingDirectory",
+                        lambda *args: str(folder))
+
+    opener.window.folderButton.click()
+    ((plans, _base),) = opener.started
+    assert plans.paths == [plan]
+
+    frontier = FrontierWindow(run_dea(make_mock_metrics()))
+    try:
+        toolbar = frontier.findChildren(QToolBar)[0]
+        assert frontier.folderAction in toolbar.actions()
+    finally:
+        frontier.close()
+
+
+def test_open_folder_with_no_plans_warns(opener, tmp_path):
+    opener.window.open_paths([str(tmp_path)])
+    assert opener.warnings == ["There are no CSV files in what you opened."]
+    assert opener.started == []
+
+
+def test_open_non_plan_file_warns(opener, tmp_path):
+    path = tmp_path / "metrics.csv"
+    path.write_text("0.3,5\n0.4,6\n")
+    opener.window.open_paths([str(path)])
+    assert "looks like a metrics table" in opener.warnings[0]
+    assert opener.dialogs == [] and opener.started == []
+
+
+def test_block_plans_ask_for_the_block_file(opener, geounits, tmp_path):
+    shapes, table = write_base_files(geounits, tmp_path)
+    save_base_data(BaseData(shapes, table, dict(EXAMPLE_COLUMNS), state="42"))
+    blocks = write_pl_zip(tmp_path / "pa2020.pl.zip")
+
+    def choose(dialog):
+        assert dialog.blockPath.isVisibleTo(dialog)
+        assert not dialog.okButton.isEnabled()   # files filled, no blocks
+        dialog.set_block_table(str(blocks))
+        return dialog.okButton.isEnabled()
+    opener.answer = choose
+    opener.window.open_paths([write_plan(tmp_path, "b", PA_BLOCK_PLAN)])
+
+    assert len(opener.dialogs) == 1
+    ((_plans, base),) = opener.started
+    assert base.block_table_path == str(blocks)
+    assert base.shapes_path == shapes   # kept from the saved choice
+
+
+def test_saved_base_data_with_a_moved_file_asks_again(opener, tmp_path):
+    save_base_data(BaseData(str(tmp_path / "gone.zip"), str(tmp_path / "gone.csv"),
+                            dict(EXAMPLE_COLUMNS), state="42"))
+    opener.window.open_paths([write_plan(tmp_path, "a")])
+    assert len(opener.dialogs) == 1
+    assert opener.started == []   # the dialog was cancelled
+
+
+def test_saved_base_data_is_per_state(tmp_path):
+    base = BaseData("s.zip", "t.csv", dict(EXAMPLE_COLUMNS), "b.zip", "42")
+    save_base_data(base)
+    assert saved_base_data("42") == base
+    assert saved_base_data("39") is None
+
+
+@pytest.mark.parametrize("remember", [True, False])
+def test_load_saves_base_data_unless_told_not_to(
+        qapp, plan_table, geounits, monkeypatch, remember):
+    w = StartWindow()
+    monkeypatch.setattr(w, "_progress", QLabel(), raising=False)
+    plans, base, _ = loading(geounits)
+    base.state = "42"
+    w._loading = (plans, base, remember)
+    w._loaded((plan_table, score_sbm(plan_table, plan_metrics.DIRECTION)))
+    try:
+        assert (saved_base_data("42") == base) is remember
+    finally:
+        qapp.frontier_window.close()
+        del qapp.frontier_window
+
+
+def test_failed_load_offers_other_base_data(opener, geounits, monkeypatch):
+    plans, base, _ = loading(geounits)
+    w = opener.window
+    w._loading = (plans, base, True)
+    w._progress = QLabel()
+    monkeypatch.setattr(app_module.QMessageBox, "exec_", lambda box: 0)
+    monkeypatch.setattr(
+        app_module.QMessageBox, "clickedButton",
+        lambda box: next(b for b in box.buttons()
+                         if b.text().startswith("Choose other")))
+    other = ready_base(geounits)
+    other.table_path = "other.csv"
+    monkeypatch.setattr(BaseDataDialog, "base_data", lambda dialog: other)
+    opener.answer = lambda dialog: True
+
+    w._load_failed("The plans are for Pennsylvania, but ...")
+    assert opener.started == [(plans, other)]
+
+
+# ---- base data -------------------------------------------------------------
+@pytest.mark.parametrize("columns, role, expected", [
+    (["GEOID20", "pop", "ndv", "nrv"], "population", "pop"),
+    (["geoid", "POPULATION"], "population", "POPULATION"),
+    (["GEOID", "GEOID20"], "geoid", "GEOID20"),
+    (["NAME", "AREA"], "dem", None),
+])
+def test_guess_column(columns, role, expected):
+    assert guess_column(columns, role) == expected
+
+
+def pl_line(values: dict[int, str], width: int) -> str:
+    """One pipe-separated PL 94-171 line with ``values`` at their fields."""
+    return "|".join(values.get(i, "") for i in range(width))
+
+
+def write_pl_zip(path):
+    """A tiny Census PL 94-171 zip: one block of VTD 42001000310 with 7
+    people."""
+    geo = plan_metrics.PL_GEO_FIELDS
+    counts = plan_metrics.PL_COUNT_FIELDS
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("pageo2020.pl", pl_line(
+            {geo["sumlev"]: "750", geo["logrecno"]: "0000002",
+             geo["geocode"]: "420010301011000", geo["state"]: "42",
+             geo["county"]: "001", geo["vtd"]: "000310"}, 95) + "\n")
+        z.writestr("pa000012020.pl", pl_line(
+            {counts["logrecno"]: "0000002", counts["population"]: "7"}, 76)
+            + "\n")
+    return path
+
+
+def test_read_blocks_reads_census_pl_zip_and_csv(tmp_path):
+    expected = {"420010301011000": {"vtd": "42001000310", "population": 7}}
+    pl = write_pl_zip(tmp_path / "pa2020.pl.zip")
+    assert read_blocks(str(pl)).to_dict("index") == expected
+
+    csv = tmp_path / "blocks.csv"
+    csv.write_text("block,vtd,pop\n420010301011000,42001000310,7\n")
+    assert read_blocks(str(csv)).to_dict("index") == expected
+
+
+def test_read_blocks_rejects_another_zip(tmp_path):
+    other = tmp_path / "BlockAssign_ST42_PA.zip"
+    with zipfile.ZipFile(other, "w") as z:
+        z.writestr("BlockAssign_ST42_PA_VTD.txt", "BLOCKID|COUNTYFP|DISTRICT\n")
+    with pytest.raises(ValueError, match="not the Census redistricting data"):
+        read_blocks(str(other))
+
+
+def write_base_files(geounits, folder):
+    """The conftest geounits as a user would have them: shapes + table."""
+    shapes = folder / "shapes.geojson"
+    geounits[["geometry"]].rename_axis("GEOID20").reset_index().to_file(shapes)
+    table = folder / "table.csv"
+    geounits.drop(columns="geometry").rename(
+        columns={"population": "pop", "dem": "ndv", "rep": "nrv"}
+    ).rename_axis("GEOID20").to_csv(table)
+    return str(shapes), str(table)
+
+
+def test_base_data_dialog_guesses_columns(qapp, geounits, tmp_path):
+    shapes, table = write_base_files(geounits, tmp_path)
+    dialog = BaseDataDialog()
+    try:
+        assert not dialog.okButton.isEnabled()
+        dialog.set_shapes(shapes)
+        dialog.set_table(table)
+        assert dialog.okButton.isEnabled()
+
+        base = dialog.base_data()
+        assert base.columns == {"shapes_geoid": "GEOID20", "geoid": "GEOID20",
+                                "population": "pop", "county": "county",
+                                "dem": "ndv", "rep": "nrv"}
+        assert base.block_table_path is None
+    finally:
+        dialog.close()
+
+
+def test_base_data_dialog_county_can_come_from_geoid(qapp, geounits, tmp_path):
+    shapes, table = write_base_files(geounits, tmp_path)
+    dialog = BaseDataDialog()
+    try:
+        dialog.set_shapes(shapes)
+        dialog.set_table(table)
+        county = dialog.combos["county"]
+        county.setCurrentIndex(county.findText(app_module.COUNTY_FROM_GEOID))
+        assert dialog.base_data().columns["county"] is None
+        assert dialog.okButton.isEnabled()
+    finally:
+        dialog.close()
+
+
+def test_base_data_reads_user_files(geounits, tmp_path):
+    shapes, table = write_base_files(geounits, tmp_path)
+    base = BaseData(shapes, table, dict(EXAMPLE_COLUMNS))
+    base.read()
+    assert sorted(base.geounits.index) == sorted(geounits.index)
+    assert base.geounits["population"].tolist() == [100, 100, 150, 50]
+    assert base.blocks is None
+
+
+def test_example_plans_load_offline(monkeypatch):
+    """The examples ship with their base data: no network is needed."""
+    def no_network(*args, **kwargs):
+        raise AssertionError("the app tried to use the network")
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+
+    paths = sorted(str(p) for p in app_module.EXAMPLE_PLANS.glob("*.csv"))
+    loader = PlanLoader(paths, example_base_data())
+    done, failed, reported = [], [], []
+    loader.done.connect(done.append)
+    loader.failed.connect(failed.append)
+    loader.reported.connect(reported.append)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")   # precincts with no population
+        loader.run()
+
+    assert failed == []
+    _table, results = done[0]
+    assert len(results) == 39
+    assert int(results["DEA_Efficient"].sum()) == 10
+    assert reported[0].left_out == 11
+
+
+def test_base_data_dialog_names_the_files_for_the_state(qapp):
+    dialog = BaseDataDialog(plans=PlanFiles(["a.csv"], "42", blocks=True))
+    try:
+        text = dialog_text(dialog)
+        for name in ("tl_2020_42_vtd20.zip", "pa_2020_vtd.csv",
+                     "pa2020.pl.zip"):
+            assert name in text
+        assert "Base data for Pennsylvania" == dialog.windowTitle()
+    finally:
+        dialog.close()
+
+
+def test_base_data_dialog_hides_the_block_file_for_vtd_plans(qapp):
+    dialog = BaseDataDialog(plans=PlanFiles(["a.csv"], "39", blocks=False))
+    try:
+        assert not dialog.blockPath.isVisibleTo(dialog)
+        assert "tl_2020_39_vtd20.zip" in dialog_text(dialog)
+    finally:
+        dialog.close()
+
+
+def test_base_data_dialog_offers_the_example_files_for_pa(qapp):
+    def buttons(state):
+        dialog = BaseDataDialog(plans=PlanFiles(["a.csv"], state, False))
+        texts = [b.text() for b in dialog.findChildren(QPushButton)]
+        dialog.close()
+        return texts
+    assert "Use the example Pennsylvania files" in buttons("42")
+    assert not any("example" in t for t in buttons("39"))
+
+
+def test_base_data_dialog_folds_columns_away_when_guessed(
+        qapp, geounits, tmp_path):
+    shapes, table = write_base_files(geounits, tmp_path)
+    dialog = BaseDataDialog()
+    try:
+        dialog.set_shapes(shapes)
+        dialog.set_table(table)
+        assert not dialog.columnsBox.isVisibleTo(dialog)
+        assert dialog.columnsNote.text() == "Found from the column names."
+    finally:
+        dialog.close()
+
+
+def test_base_data_dialog_opens_columns_when_a_guess_fails(
+        qapp, geounits, tmp_path):
+    shapes, _ = write_base_files(geounits, tmp_path)
+    odd = tmp_path / "odd.csv"
+    pd.DataFrame({"GEOID20": ["g1"], "people": [1], "D": [1], "R": [1]}
+                 ).to_csv(odd, index=False)
+    dialog = BaseDataDialog()
+    try:
+        dialog.set_shapes(shapes)
+        dialog.set_table(str(odd))
+        assert dialog.columnsBox.isVisibleTo(dialog)
+        assert not dialog.okButton.isEnabled()
+    finally:
+        dialog.close()
+
+
+def test_base_data_rejects_another_states_files(geounits, tmp_path):
+    shapes, table = write_base_files(geounits, tmp_path)
+    base = BaseData(shapes, table, dict(EXAMPLE_COLUMNS), state="42")
+    with pytest.raises(ValueError, match="plans are for Pennsylvania"):
+        base.read()
