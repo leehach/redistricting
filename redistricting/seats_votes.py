@@ -369,6 +369,8 @@ def score_plan(dem, rep, district, vote_shares=(0.45, 0.5, 0.55)):
     """
     if not all(0 <= share <= 1 for share in vote_shares):
         raise ValueError("vote_shares must be between 0 and 1")
+    # same rounding as seats_votes_curve, so the two always agree
+    vote_shares = [round(share, 6) for share in vote_shares]
     df = _prepare_df(_one_plan_table(dem, rep, district))
     seats = _swing_seats(_district_totals(df, "plan"), vote_shares)
     return {f"dem_seats_at_{share * 100:g}pct": count for share, count in zip(vote_shares, seats)}

@@ -447,6 +447,15 @@ def test_score_plan_on_vtd_columns():
     assert observed == expected
 
 
+def test_score_plan_rounds_like_the_curve():
+    # one 50/50 district; 0.5000001 rounds to 0.5, a tie, in both functions
+    votes = pd.DataFrame({"precinct_id": ["01"], "dem": [50], "rep": [50], "plan": [1]})
+    curve = seats_votes_curve(votes, low=0.5000001, high=0.6000001, step=0.1)
+    observed = score_plan(votes["dem"], votes["rep"], votes["plan"], vote_shares=[0.5000001])
+    expected = {"dem_seats_at_50pct": curve["dem_seats"].iloc[0]}
+    assert observed == expected
+
+
 # ---------------------------------------------------------------------------
 # Real data: ALARM 2020 Pennsylvania VTDs (downloaded once, skipped offline)
 # ---------------------------------------------------------------------------
