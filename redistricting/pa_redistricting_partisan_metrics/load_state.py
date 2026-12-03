@@ -40,7 +40,7 @@ from pa_redistricting.state_data import STATES, geography, load_state, pick_stat
 # Settings
 # ---------------------------------------------------------------------------
 OUT = Path(__file__).parent / "results" / "states"     # output folder, next to this file
-MAKE_MAP = True                                         # slow for CA, HI and OR (blocks)
+MAKE_MAP = True                                         # slow for block-level states (CA, HI, ME, OR)
 
 # ---------------------------------------------------------------------------
 

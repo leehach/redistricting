@@ -42,7 +42,7 @@ def test_find_state_unknown(text):
 
 
 def test_block_states():
-    assert geography("CA") == geography("or") == "block"
+    assert geography("CA") == geography("or") == geography("ME") == "block"
     assert geography("PA") == "vtd"
 
 

@@ -751,7 +751,7 @@ def test_score_sbm_scores_only_the_given_metrics(plan_table):
 
 def test_sbm_rescorer_swaps_county_measure(plan_table):
     rescore = sbm_rescorer(plan_table)
-    with_splits = app_module._higher_is_better(plan_metrics.DIRECTION)
+    with_splits = app_module.higher_is_better(plan_metrics.DIRECTION)
     with_hhi = {("county_hhi" if m == "split_counties" else m): hb
                 for m, hb in with_splits.items()}
     with_hhi["county_hhi"] = True

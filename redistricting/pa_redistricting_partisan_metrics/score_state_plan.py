@@ -4,7 +4,7 @@ The script asks for a state, then for the plans: a CSV, a folder of CSVs, or a
 GitHub folder URL. (Set PLANS_SOURCE in pa_redistricting/config.py to skip that
 question.) Each CSV holds one plan (GEOID20, District) or several in long format
 (GEOID20, plan, District), with one row per voting district (Census block in
-CA, HI and OR) per plan.
+CA, HI, ME and OR) per plan.
 
 Tip: in File Explorer, right-click the file or folder > "Copy as path", then
 paste it at the prompt.
