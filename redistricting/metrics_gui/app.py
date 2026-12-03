@@ -8,6 +8,7 @@ demographics, shapes) is loaded separately and only joined onto a plan when an a
 import sys
 from pathlib import Path
 
+import pandas as pd
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
@@ -17,12 +18,22 @@ from main_window_ui import Ui_MainWindow  # the layout from Qt Designer
 from plan_files import FILE_FILTER as PLAN_FILE_FILTER
 from plan_files import PlanFileError, read_plan_files
 from reconcile import FILE_FILTER as DATA_FILE_FILTER
-from reconcile import ReconcileError, find_key, has_shapes, read_table, reconcile
+from reconcile import (SPATIAL, TABLE, ReconcileError, find_key, has_shapes, read_table,
+                       reconcile)
+from registry import FIELDS, auto_match, table_columns
 from session import SessionPlans
 from state_data import LABELS, SOURCES, STATES, geography, has_census_key, unit_name
 
+from redistricting import dea_frontier_app_qt as frontier
+from redistricting import plan_metrics, seats_votes
+
 MAX_LISTED = 10  # problems shown in the message box, the rest go under "Show Details"
 FIPS_TO_ABBR = {fips: abbr for abbr, (_, fips) in STATES.items()}
+# role -> the registry field that guesses its column. the frontier's roles are
+# plan_metrics.build_geounits ones
+FRONTIER_FIELDS = {"population": "population", "dem": "dem_votes", "rep": "rep_votes"}
+SEATS_VOTES_FIELDS = {"dem": "dem_votes", "rep": "rep_votes"}
+COUNTY_FROM_GEOID = "(from the GEOID)"
 def info_text(title, rows):
     """a bold title over 'Label: value' rows, for the (i) bubbles"""
     lines = "".join(f"<tr><td><b>{label}:</b></td><td>{value}</td></tr>" for label, value in rows)
@@ -175,6 +186,51 @@ class StateDataDialog(QtWidgets.QDialog):
         self.buttonBox.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(bool(self.chosen()))
 
 
+class ColumnsDialog(QtWidgets.QDialog):
+    """which precinct data column is which, for an analysis of many plans.
+    fields is {role: registry field key}; county adds an optional County row"""
+
+    def __init__(self, data, title, intro, ok_text, fields, county=False, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(QtWidgets.QLabel(f"{intro} Check which column is which.",
+                                          wordWrap=True))
+
+        names = [str(c) for c in table_columns(data)]
+        guesses = auto_match(data, list(fields.values()))
+        form = QtWidgets.QFormLayout()
+        self.combos = {}
+        for role, key in fields.items():
+            combo = QtWidgets.QComboBox()
+            combo.addItems(names)
+            if key in guesses:
+                combo.setCurrentText(str(guesses[key]))
+            form.addRow(f"{FIELDS[key].label} *", combo)
+            self.combos[role] = combo
+        if county:
+            # the GEOID's state + county digits are right for any state, so they're the default
+            combo = QtWidgets.QComboBox()
+            combo.addItems([COUNTY_FROM_GEOID, *names])
+            form.addRow("County", combo)
+            self.combos["county"] = combo
+        layout.addLayout(form)
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.button(QtWidgets.QDialogButtonBox.Ok).setText(ok_text)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def columns(self):
+        """role -> chosen column. county is None when it comes from the GEOID"""
+        chosen = {role: combo.currentText() for role, combo in self.combos.items()}
+        if chosen.get("county") == COUNTY_FROM_GEOID:
+            chosen["county"] = None
+        return chosen
+
+
 class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
     def __init__(self, *args, plans=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -191,13 +247,27 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.planHint = EmptyHint(self.planTable, "No plans loaded. Click Import Plans or "
                                   "Import Folder, or drag plan files onto this window.")
         self.dataHint = EmptyHint(self.dataList, "No precinct data loaded. Add vote, demographic "
-                                  "or shape files keyed by GEOID, or download state data.")
+                                  "or shape files keyed by GEOID, drag them here, or "
+                                  "download state data.")
 
         header = self.planTable.horizontalHeader()
         for col in range(4):
             header.setSectionResizeMode(col, QtWidgets.QHeaderView.ResizeToContents)
         # Del removes plans only while the plan table has focus
         self.planTable.addAction(self.actionRemovePlans)
+        # DEA Frontier: built here, not in main_window.ui, next to Metrics
+        self.frontierButton = QtWidgets.QPushButton("DEA Frontier", self.plansGroupBox)
+        self.frontierButton.setToolTip("Score every loaded plan and show the DEA frontier")
+        self.planButtonLayout.insertWidget(
+            self.planButtonLayout.indexOf(self.metricsButton) + 1, self.frontierButton)
+        self.actionFrontier = self.menuPlan.addAction("DEA Frontier...")
+        self.frontier_window = None  # kept here, or Python deletes the window
+        self.seatsVotesButton = QtWidgets.QPushButton("Seats-Votes Curve", self.plansGroupBox)
+        self.seatsVotesButton.setToolTip("Compare the selected plans' seats-votes curves")
+        self.planButtonLayout.insertWidget(
+            self.planButtonLayout.indexOf(self.frontierButton) + 1, self.seatsVotesButton)
+        self.actionSeatsVotes = self.menuPlan.addAction("Seats-Votes Curve...")
+        self.seats_votes_window = None  # same as frontier_window
         self.actionRemovePlans.setShortcutContext(Qt.WidgetWithChildrenShortcut)
 
         # signals and slots: each button does the same thing as its menu item
@@ -205,6 +275,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             (self.import_plans, self.importButton, self.actionImportPlans),
             (self.import_folder, self.importFolderButton, self.actionImportFolder),
             (self.open_metrics, self.metricsButton, self.actionMetrics),
+            (self.open_frontier, self.frontierButton, self.actionFrontier),
+            (self.open_seats_votes, self.seatsVotesButton, self.actionSeatsVotes),
             (self.remove_plans, self.removeButton, self.actionRemovePlans),
             (self.add_data_file, self.addDataButton, self.actionAddData),
             (self.download_state, self.stateDataButton, self.actionDownloadState),
@@ -363,15 +435,21 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             box.setDetailedText("\n".join(f"{path}: {why}" for path, why in problems))
         box.exec()
 
-    # drag files or folders onto the window to import them
+    # drag files or folders onto the window: onto the precinct data box they're added as data,
+    # anywhere else they're imported as plans
     def dragEnterEvent(self, event):
         if self.task is None and any(u.isLocalFile() for u in event.mimeData().urls()):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
-        if paths:
-            event.acceptProposedAction()
+        if not paths:
+            return
+        event.acceptProposedAction()
+        box = self.dataGroupBox
+        if box.rect().contains(box.mapFrom(self, event.pos())):
+            self.add_data_paths(paths)
+        else:
             self.import_paths(paths)
 
     # --- precinct data ---
@@ -401,6 +479,23 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         if not paths:
             return
         self.last_dir = str(Path(paths[0]).parent)
+        self.add_data_paths(paths)
+
+    def add_data_paths(self, paths):
+        """read precinct data files, or the data files in folders, off the UI thread"""
+        if self.task is not None:
+            return
+        found = []
+        for path in map(Path, paths):
+            if path.is_dir():
+                found += sorted(str(p) for p in path.iterdir()
+                                if p.suffix.lower() in TABLE + SPATIAL)
+            else:
+                found.append(str(path))
+        paths = found
+        if not paths:
+            self.statusBar.showMessage("No data files there.")
+            return
 
         def read_all(say):  # one bad file doesn't stop the rest
             tables, problems = [], []
@@ -497,6 +592,111 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.show()
 
+    def joined_data(self, plans, analysis, needs_shapes=False):
+        """the plans' precincts joined to the loaded precinct data, or None.
+        analysis names what needs it, for the messages"""
+        geoids = pd.concat([p.assignment["GEOID"] for p in plans]).drop_duplicates()
+        fips = geoids.str[:2].mode()[0]
+        data = {label: table for label, table in self.precinct_data.items()
+                if self.data_state.get(label) in (None, fips)}
+        if not data:
+            QtWidgets.QMessageBox.warning(
+                self, "No Precinct Data",
+                f"The {analysis} needs precinct data. "
+                "Add data files or download state data first.")
+            return None
+        # reconcile joins onto a plan, so give it every precinct with a dummy district
+        units = pd.DataFrame({"GEOID": geoids.to_numpy(), "district": 0})
+        own = {label for label in data if self.data_state.get(label) is None}
+        try:
+            result = reconcile(units, extras=data, optional=own)
+        except ReconcileError as e:
+            QtWidgets.QMessageBox.critical(self, "Couldn't Join Precinct Data", str(e))
+            return None
+        if needs_shapes and not has_shapes(result.data):
+            QtWidgets.QMessageBox.warning(
+                self, "No Shapes",
+                f"The {analysis} measures compactness, so it needs precinct shapes. "
+                "Add a shapefile, GeoPackage or GeoJSON, or download state shapes.")
+            return None
+        self.statusBar.showMessage("; ".join(result.notes))
+        return result.data.drop(columns="district")
+
+    def open_frontier(self):
+        tables = {plan.name: plan.assignment for plan in self.plans}
+        try:
+            plan_metrics.plan_geography(tables)  # one state only
+        except ValueError as e:
+            QtWidgets.QMessageBox.warning(self, "Can't Score These Plans", str(e))
+            return
+        data = self.joined_data(list(self.plans), "DEA frontier", needs_shapes=True)
+        if data is None:
+            return
+        dialog = ColumnsDialog(data, "DEA Frontier",
+                               f"Measure and score {len(tables)} plans with the loaded "
+                               "precinct data.", "Measure Plans", FRONTIER_FIELDS,
+                               county=True, parent=self)
+        if dialog.exec() != QtWidgets.QDialog.Accepted:
+            return
+        columns = {"shapes_geoid": "GEOID", "geoid": "GEOID", **dialog.columns()}
+
+        def measure(say):
+            say("Preparing precincts...")
+            shapes = data[data.geometry.notna()][["GEOID", "geometry"]]
+            attributes = pd.DataFrame(data.drop(columns="geometry"))
+            geounits = plan_metrics.build_geounits(shapes, attributes, columns)
+            say(f"Measuring and scoring {len(tables)} plans...")
+            return frontier.measure_plans(tables, geounits)
+
+        self.start(measure, self.show_frontier)
+
+    def show_frontier(self, measured):
+        table, results, report = measured
+        if self.frontier_window is not None:
+            self.frontier_window.close()
+        self.frontier_window = frontier.FrontierWindow(
+            results, metrics=frontier.higher_is_better(plan_metrics.DIRECTION),
+            display_names=frontier.PLAN_METRIC_NAMES,
+            county_methods=frontier.higher_is_better(plan_metrics.COUNTY_SPLIT_DIRECTION),
+            rescore=frontier.sbm_rescorer(table), report=report, load_actions=False)
+        self.frontier_window.show()
+        message = frontier.load_message(report)
+        if message:
+            QtWidgets.QMessageBox.information(
+                self.frontier_window, "About the loaded plans", message)
+
+    def open_seats_votes(self):
+        plans = [self.plans.plan(name) for name in self.selected_names()]
+        if not plans:
+            return
+        data = self.joined_data(plans, "seats-votes curve")
+        if data is None:
+            return
+        dialog = ColumnsDialog(data, "Seats-Votes Curve",
+                               f"Compare the seats-votes curves of {len(plans)} "
+                               f"plan{'s' if len(plans) != 1 else ''}.", "Show Curves",
+                               SEATS_VOTES_FIELDS, parent=self)
+        if dialog.exec() != QtWidgets.QDialog.Accepted:
+            return
+        dem, rep = dialog.columns()["dem"], dialog.columns()["rep"]
+
+        def curve(say):
+            say("Calculating seats-votes curves...")
+            # seats_votes_curve reads: id first, the two vote columns, then one column per plan
+            table = pd.DataFrame({"GEOID": data["GEOID"], "dem": data[dem], "rep": data[rep]})
+            for plan in plans:
+                districts = plan.assignment.set_index("GEOID")["district"]
+                table[plan.name] = table["GEOID"].map(districts)
+            return seats_votes.seats_votes_curve(table)
+
+        self.start(curve, self.show_seats_votes)
+
+    def show_seats_votes(self, curve):
+        if self.seats_votes_window is not None:
+            self.seats_votes_window.close()
+        self.seats_votes_window = seats_votes.seats_votes_window(curve)
+        self.seats_votes_window.show()
+
     # --- background work ---
 
     def start(self, func, on_done):
@@ -524,6 +724,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             (idle, self.importButton, self.actionImportPlans),
             (idle, self.importFolderButton, self.actionImportFolder),
             (n_selected == 1, self.metricsButton, self.actionMetrics),
+            (idle and len(self.plans) > 1, self.frontierButton, self.actionFrontier),
+            (idle and n_selected > 0, self.seatsVotesButton, self.actionSeatsVotes),
             (n_selected > 0, self.removeButton, self.actionRemovePlans),
             (idle, self.addDataButton, self.actionAddData),
             (idle, self.stateDataButton, self.actionDownloadState),

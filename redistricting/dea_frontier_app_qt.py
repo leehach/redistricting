@@ -504,7 +504,7 @@ def sbm_rescorer(table: pd.DataFrame, id_col: str = "Plan_ID"
 
 
 # plan_metrics.DIRECTION and COUNTY_SPLIT_DIRECTION as {metric: higher_is_better}
-def _higher_is_better(direction: dict[str, str]) -> dict[str, bool]:
+def higher_is_better(direction: dict[str, str]) -> dict[str, bool]:
     return {m: d == "higher" for m, d in direction.items()}
 
 
@@ -697,33 +697,47 @@ class PlanLoader(QThread):
     def run(self):
         try:
             self.base.read()
-
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always", plan_metrics.SplitVTDWarning)
-                warnings.simplefilter("always", plan_metrics.RepeatedPlanWarning)
-                tables = read_plan_files(self.paths)
-                blocks = self.base.blocks
-                plans = plan_metrics.combine_plans(tables, blocks=blocks)
-                by_block = plan_metrics.block_plans(tables)
-                plans = plan_metrics.drop_repeated_plans(
-                    plans, blocks, by_block)
-
-            report = LoadReport(files=len(self.paths))
-            for w in caught:
-                if isinstance(w.message, plan_metrics.SplitVTDWarning):
-                    report.split_vtds[w.message.plan] = w.message.count
-                elif isinstance(w.message, plan_metrics.RepeatedPlanWarning):
-                    report.repeats[w.message.kept] = w.message.left_out
-
-            table = plan_metrics.measure(
-                plans, self.base.geounits,
-                county_metrics=list(plan_metrics.COUNTY_SPLIT_DIRECTION),
-                blocks=blocks, block_plans=by_block)
-            results = score_sbm(table, plan_metrics.DIRECTION)
+            tables = read_plan_files(self.paths)
+            table, results, report = measure_plans(
+                tables, self.base.geounits, self.base.blocks)
             self.reported.emit(report)
             self.done.emit((table, results))
         except Exception as error:  # show any failure to the user
             self.failed.emit(str(error))
+
+
+def measure_plans(tables: dict[str, pd.DataFrame],
+                  geounits: gpd.GeoDataFrame,
+                  blocks: pd.DataFrame | None = None
+                  ) -> tuple[pd.DataFrame, pd.DataFrame, LoadReport]:
+    """Measure and score plan tables: (metric table, score_sbm results,
+    what happened). Slow: call it off the UI thread.
+
+    ``tables`` maps a plan name to its geoid-to-district table. Measures
+    all four county-split metrics, so the window can switch between them
+    without measuring again. Leaves out plans that repeat another plan's
+    districts.
+    """
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", plan_metrics.SplitVTDWarning)
+        warnings.simplefilter("always", plan_metrics.RepeatedPlanWarning)
+        plans = plan_metrics.combine_plans(tables, blocks=blocks)
+        by_block = plan_metrics.block_plans(tables)
+        plans = plan_metrics.drop_repeated_plans(plans, blocks, by_block)
+
+    report = LoadReport(files=len(tables))
+    for w in caught:
+        if isinstance(w.message, plan_metrics.SplitVTDWarning):
+            report.split_vtds[w.message.plan] = w.message.count
+        elif isinstance(w.message, plan_metrics.RepeatedPlanWarning):
+            report.repeats[w.message.kept] = w.message.left_out
+
+    table = plan_metrics.measure(
+        plans, geounits,
+        county_metrics=list(plan_metrics.COUNTY_SPLIT_DIRECTION),
+        blocks=blocks, block_plans=by_block)
+    results = score_sbm(table, plan_metrics.DIRECTION)
+    return table, results, report
 
 
 # --------------------------------------------------------------------------
@@ -1171,9 +1185,9 @@ class PlanLoading:
             save_base_data(base)
         table, results = loaded
         window = FrontierWindow(
-            results, metrics=_higher_is_better(plan_metrics.DIRECTION),
+            results, metrics=higher_is_better(plan_metrics.DIRECTION),
             display_names=PLAN_METRIC_NAMES,
-            county_methods=_higher_is_better(plan_metrics.COUNTY_SPLIT_DIRECTION),
+            county_methods=higher_is_better(plan_metrics.COUNTY_SPLIT_DIRECTION),
             rescore=sbm_rescorer(table), report=self._report,
             base=base, plans=plans)
         # Keep a reference, or Python deletes the new window.
@@ -1255,6 +1269,7 @@ class FrontierWindow(PlanLoading, QMainWindow):
         report: LoadReport | None = None,
         base: BaseData | None = None,
         plans: PlanFiles | None = None,
+        load_actions: bool = True,
     ):
         """
         county_methods : {column: higher_is_better} of county-split measures
@@ -1265,6 +1280,8 @@ class FrontierWindow(PlanLoading, QMainWindow):
         report : what happened while loading the plans, for the overview.
         base : the base data the plans were measured with, for later loads.
         plans : the plan files shown, to measure again with other base data.
+        load_actions : False to leave out the File menu and toolbar that
+            open plans, when another window loads them.
         """
         super().__init__()
         # Creates every widget in the .ui file as an attribute of this
@@ -1336,7 +1353,8 @@ class FrontierWindow(PlanLoading, QMainWindow):
         self.showOthers.toggled.connect(self.redraw)
         self.showLine.toggled.connect(self.redraw)
 
-        self._add_load_actions(toolbar=True)
+        if load_actions:
+            self._add_load_actions(toolbar=True)
 
         self.redraw()
         self.update_panel()
