@@ -25,8 +25,10 @@ dependencies = [
     "matplotlib",
     "numpy",
     "pandas",
+    "plotly",
     "pyomo",
     "requests",
+    "scipy",
     "shapely",
 ]
 classifiers = [
@@ -35,6 +37,20 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 
+[project.optional-dependencies]
+gui = [
+    "PyQt5",
+    "pyqtgraph>=0.12.2",
+]
+
 [project.urls]
 Homepage = "https://github.com/leehach/redistricting"
 Issues = "https://github.com/leehach/redistricting/issues"
+
+[tool.flit.sdist]
+exclude = [
+    "redistricting/pa_redistricting_partisan_metrics/.gitignore",
+    "redistricting/pa_redistricting_partisan_metrics/pyproject.toml",
+    "redistricting/pa_redistricting_partisan_metrics/tests/",
+    "redistricting/pa_redistricting_partisan_metrics/*.docx",
+]
