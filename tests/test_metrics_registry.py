@@ -24,20 +24,14 @@ Toy state: 8 precincts of 50 votes and 100 people each, 2 counties, 4 districts.
     08        29   21   B       4
 """
 
-import sys
-from pathlib import Path
-
 import pandas as pd
 import pytest
 
-# metrics.py imports "registry" directly, the same way main.py does
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "redistricting" / "metrics_gui"))
-
-import metrics  # noqa: E402,F401  adds every metric to REGISTRY
-from registry import REGISTRY, PlanContext, auto_match, needed_fields, run_metrics  # noqa: E402
-
-from redistricting import (competitiveness, county_split, responsiveness,  # noqa: E402
-                           seats_votes)
+from redistricting import competitiveness, county_split, responsiveness, seats_votes
+# metrics_gui is imported as a package now, so no sys.path insert
+from redistricting.metrics_gui import metrics  # noqa: F401  adds every metric to REGISTRY
+from redistricting.metrics_gui.registry import (REGISTRY, PlanContext, auto_match,
+                                                needed_fields, run_metrics)
 
 TOLERANCE = 1e-9
 

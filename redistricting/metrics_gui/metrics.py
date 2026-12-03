@@ -1,18 +1,12 @@
 """Fields and metrics for the GUI, in the order they show up. add new ones at the bottom"""
 
-import sys
-from pathlib import Path
-
 import pandas as pd
 
-# our package sits next to this folder in the repo, no install needed
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pa_redistricting_partisan_metrics"))
-from pa_redistricting.partisan_metrics import favors
+# imported through the package instead of sys.path tricks, which don't work once it's installed
+from redistricting.metrics_gui.registry import GEOMETRY, field, metric
+from redistricting.pa_redistricting_partisan_metrics.pa_redistricting.partisan_metrics import (
+    favors)
 
-from registry import GEOMETRY, field, metric
-
-#Repo root to import classmate modules
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
     from redistricting import compactness
 except ImportError:  # no compactness.py on this branch

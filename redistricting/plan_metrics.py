@@ -46,9 +46,10 @@ from dataclasses import dataclass
 import geopandas as gpd
 import pandas as pd
 
-from pa_redistricting.partisan_metrics import score_districts
-
 from redistricting import compactness, county_split
+# full package path: plain "pa_redistricting" only worked if something else had fixed sys.path
+from redistricting.pa_redistricting_partisan_metrics.pa_redistricting.partisan_metrics import (
+    score_districts)
 
 # Metric name -> "higher" or "lower" is better, in the form dea.score takes.
 DIRECTION = {

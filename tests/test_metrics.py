@@ -8,17 +8,15 @@ Run from the folder that holds ``redistricting/``:
 """
 
 import math
-import sys
-from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
 import pytest
 from shapely.geometry import box
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "redistricting" / "metrics_gui"))
-import metrics  # noqa: E402,F401 (registers the metrics)
-from registry import FIELDS, REGISTRY, PlanContext, run_metrics  # noqa: E402
+# package imports now that metrics_gui is a real package (no more sys.path insert)
+from redistricting.metrics_gui import metrics  # registers the metrics
+from redistricting.metrics_gui.registry import FIELDS, REGISTRY, PlanContext, run_metrics
 
 # population is here for dev's county split metrics (#59), which need it
 COLUMNS = {"district": "district", "dem_votes": "dem", "rep_votes": "rep", "county": "county",

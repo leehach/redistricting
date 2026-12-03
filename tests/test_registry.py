@@ -4,23 +4,17 @@ Tests for redistricting/metrics_gui/registry.py.
 Run from the folder that holds ``redistricting/``:
 
     python -m pytest tests/test_registry.py
-
-The GUI modules import each other by bare name (``from registry import ...``) because the app is
-run from inside metrics_gui, so that folder goes on the path here too.
 """
-
-import sys
-from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
 import pytest
 from shapely.geometry import Point
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "redistricting" / "metrics_gui"))
-import registry  # noqa: E402
-from registry import (PlanContext, auto_match, needed_fields, run_metrics,  # noqa: E402
-                      table_columns)
+# package imports, metrics_gui no longer needs to be on sys.path
+from redistricting.metrics_gui import registry
+from redistricting.metrics_gui.registry import (PlanContext, auto_match, needed_fields,
+                                                run_metrics, table_columns)
 
 
 @pytest.fixture

@@ -21,7 +21,8 @@ cd redistricting\metrics_gui
 python main.py
 ```
 
-run `main.py`
+run `main.py`. or installed (`pip install redistricting[gui]`), just type `redistricting-app`
+to get the main window
 
 ## Main window
 
@@ -61,8 +62,8 @@ state (from the GEOIDs) plus any files you added. the status bar says how the jo
 none of the data parts need the window:
 
 ```python
-from plan_files import read_plan_files
-from reconcile import reconcile
+from redistricting.metrics_gui.plan_files import read_plan_files
+from redistricting.metrics_gui.reconcile import reconcile
 plans, problems = read_plan_files(["my_plans/"])
 table = reconcile(plans[0].assignment, extras={"VEST": vest}).data
 ```

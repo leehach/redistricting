@@ -3,18 +3,24 @@
 import sys
 from pathlib import Path
 
-import geopandas as gpd
-import pandas as pd
-from PyQt5 import QtCore, QtWidgets
-from PyQt5.QtCore import Qt
+# "python main.py" from this folder: put the repo on the path so the package imports below work
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import metrics  # noqa: F401 (registers the metrics)
-import theme
-from metrics_dialog_ui import Ui_MetricsDialog  # the layout from Qt Designer
+import geopandas as gpd  # noqa: E402
+import pandas as pd  # noqa: E402
+from PyQt5 import QtCore, QtWidgets  # noqa: E402
+from PyQt5.QtCore import Qt  # noqa: E402
+
+# full package paths, the bare "import theme" style broke the installed package
+from redistricting.metrics_gui import metrics  # noqa: E402,F401 (registers the metrics)
+from redistricting.metrics_gui import theme  # noqa: E402
+from redistricting.metrics_gui.metrics_dialog_ui import Ui_MetricsDialog  # noqa: E402
 # file types live in reconcile.py now instead of a second copy here
-from reconcile import FILE_FILTER, SPATIAL
-from registry import (FIELDS, GEOMETRY, REGISTRY, PlanContext, auto_match, has_shapes,
-                      needed_fields, run_metrics, table_columns)
+from redistricting.metrics_gui.reconcile import FILE_FILTER, SPATIAL  # noqa: E402
+from redistricting.metrics_gui.registry import (FIELDS, GEOMETRY, REGISTRY,  # noqa: E402
+                                                PlanContext, auto_match, has_shapes,
+                                                needed_fields, run_metrics, table_columns)
 
 NOT_SET = "(choose a field)"  # first option in every field dropdown
 

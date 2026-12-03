@@ -18,7 +18,6 @@ Sources:
 
 import os
 import re
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -26,10 +25,9 @@ import geopandas as gpd
 import pandas as pd
 import requests
 
-# our package sits next to this folder in the repo, no install needed
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pa_redistricting_partisan_metrics"))
-from pa_redistricting.census import (VARIABLES, MissingAPIKeyError, add_percentages,  # noqa: F401
-                                     get_api_key)
+# through the package path instead of sys.path, which didn't work once installed
+from redistricting.pa_redistricting_partisan_metrics.pa_redistricting.census import (  # noqa: F401
+    VARIABLES, MissingAPIKeyError, add_percentages, get_api_key)
 
 # abbreviation -> (name, FIPS code)
 STATES = {

@@ -1,4 +1,5 @@
-"""Main app window. run with: python app.py
+"""Main app window. run with: python app.py, python -m redistricting.metrics_gui.app, or
+redistricting-app once the package is installed
 
 Plans are read in bulk from PAFs/BAFs (column 1 GEOID, column 2 district, see plan_files.py) and
 kept in self.plans (a SessionPlans) for as long as the window is open. Precinct data (votes,
@@ -8,24 +9,30 @@ demographics, shapes) is loaded separately and only joined onto a plan when an a
 import sys
 from pathlib import Path
 
-import pandas as pd
-from PyQt5 import QtCore, QtGui, QtWidgets
-from PyQt5.QtCore import Qt
+# "python app.py" from this folder: put the repo on the path so the package imports below work
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import theme
-from main import MetricsDialog
-from main_window_ui import Ui_MainWindow  # the layout from Qt Designer
-from plan_files import FILE_FILTER as PLAN_FILE_FILTER
-from plan_files import PlanFileError, read_plan_files
-from reconcile import FILE_FILTER as DATA_FILE_FILTER
-from reconcile import (SPATIAL, TABLE, ReconcileError, find_key, has_shapes, read_table,
-                       reconcile)
-from registry import FIELDS, auto_match, table_columns
-from session import SessionPlans
-from state_data import LABELS, SOURCES, STATES, geography, has_census_key, unit_name
+import pandas as pd  # noqa: E402
+from PyQt5 import QtCore, QtGui, QtWidgets  # noqa: E402
+from PyQt5.QtCore import Qt  # noqa: E402
 
-from redistricting import dea_frontier_app_qt as frontier
-from redistricting import plan_metrics, seats_votes
+# full package paths instead of "import theme" etc, those only worked when run from this folder
+# and broke the installed package
+from redistricting import dea_frontier_app_qt as frontier  # noqa: E402
+from redistricting import plan_metrics, seats_votes  # noqa: E402
+from redistricting.metrics_gui import theme  # noqa: E402
+from redistricting.metrics_gui.main import MetricsDialog  # noqa: E402
+from redistricting.metrics_gui.main_window_ui import Ui_MainWindow  # noqa: E402 (Qt Designer)
+from redistricting.metrics_gui.plan_files import FILE_FILTER as PLAN_FILE_FILTER  # noqa: E402
+from redistricting.metrics_gui.plan_files import PlanFileError, read_plan_files  # noqa: E402
+from redistricting.metrics_gui.reconcile import FILE_FILTER as DATA_FILE_FILTER  # noqa: E402
+from redistricting.metrics_gui.reconcile import (SPATIAL, TABLE, ReconcileError,  # noqa: E402
+                                                 find_key, has_shapes, read_table, reconcile)
+from redistricting.metrics_gui.registry import FIELDS, auto_match, table_columns  # noqa: E402
+from redistricting.metrics_gui.session import SessionPlans  # noqa: E402
+from redistricting.metrics_gui.state_data import (LABELS, SOURCES, STATES,  # noqa: E402
+                                                  geography, has_census_key, unit_name)
 
 MAX_LISTED = 10  # problems shown in the message box, the rest go under "Show Details"
 FIPS_TO_ABBR = {fips: abbr for abbr, (_, fips) in STATES.items()}
@@ -743,9 +750,14 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
             event.accept()
 
 
-if __name__ == "__main__":
+# a function so the installed redistricting-app command (pyproject.toml) has something to call
+def main():
     app = QtWidgets.QApplication(sys.argv)
     theme.apply(app)
     window = MainWindow()
     window.show()
-    app.exec()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

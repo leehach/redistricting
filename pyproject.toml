@@ -42,6 +42,10 @@ gui = [
     "pyqtgraph>=0.12.2",
 ]
 
+# so pip install redistricting[gui] gives a command that opens the app
+[project.gui-scripts]
+redistricting-app = "redistricting.metrics_gui.app:main"
+
 [project.urls]
 Homepage = "https://github.com/leehach/redistricting"
 Issues = "https://github.com/leehach/redistricting/issues"
