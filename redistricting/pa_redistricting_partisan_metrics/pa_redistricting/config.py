@@ -18,7 +18,7 @@ EXAMPLE_PLANS_SOURCE = ("https://github.com/ccfdpa/pa-citizen-redistricting-plan
 # --- Census + election data (any state) ------------------------------------------
 # None: download the ALARM Project's file for the state (census + VEST elections).
 # Or a path to your own CSV in ALARM's format: one row per 2020 voting district
-# (Census block in CA, HI, OR), a GEOID20 or GEOID column, ALARM's demographic
+# (Census block in CA, HI, ME, OR), a GEOID20 or GEOID column, ALARM's demographic
 # columns (pop, pop_hisp, ..., vap_two) and its election columns (ndv, nrv, ...).
 VEST_SOURCE = None
 

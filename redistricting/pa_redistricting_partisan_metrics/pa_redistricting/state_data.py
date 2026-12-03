@@ -60,7 +60,9 @@ STATES = {
     "WI": ("Wisconsin", "55"), "WY": ("Wyoming", "56"),
 }
 
-BLOCK_STATES = {"CA", "HI", "OR"}          # no 2020 voting districts: use Census blocks
+# No 2020 voting-district file from ALARM: use Census blocks. ME has no VTDs either:
+# ALARM's site links me_2020_vtd.csv but it 404s; only me_2020_block.csv exists.
+BLOCK_STATES = {"CA", "HI", "ME", "OR"}
 TIGER_LAYER = {"vtd": "vtd20", "block": "tabblock20"}
 MIN_MATCH = 0.9     # warn when fewer of the data's GEOIDs than this match the shapes
 
@@ -80,7 +82,7 @@ def find_state(text: str) -> str | None:
 
 
 def geography(abbr: str) -> str:
-    """"block" for CA, HI and OR, "vtd" (voting districts) everywhere else."""
+    """"block" for BLOCK_STATES, "vtd" (voting districts) everywhere else."""
     return "block" if abbr.upper() in BLOCK_STATES else "vtd"
 
 
@@ -164,7 +166,7 @@ def find_tiger_folder(abbr: str) -> str:
 
 
 def load_shapes(state: str, refresh: bool = False) -> gpd.GeoDataFrame:
-    """The state's 2020 voting districts (blocks for CA, HI, OR) with the same
+    """The state's 2020 voting districts (blocks for BLOCK_STATES) with the same
     columns as voting_districts.load_vtds(): GEOID, VTD_NAME, COUNTYFP, ALAND,
     AWATER, geometry."""
     abbr = _state(state)

@@ -13,8 +13,6 @@ GEOID, plan, district, VTD_NAME, COUNTYFP, ALAND, AWATER, <demographic fields>, 
 Voting districts a plan leaves out keep a blank district.
 """
 
-from __future__ import annotations
-
 import logging
 from typing import Literal
 
@@ -68,7 +66,7 @@ class Plans:
 
     @classmethod
     def load(cls, demographics: DemographicsSource = "vest", census_api_key: str | None = None,
-             vest: pd.DataFrame | None = None, plans_source: str | None = None) -> Plans:
+             vest: pd.DataFrame | None = None, plans_source: str | None = None) -> "Plans":
         """Download the shapes, the demographic data and every plan.
         See load_demographics for the choices. Pass vest (from fetch_elections())
         to avoid downloading the VEST file twice. plans_source is a CSV, folder or
