@@ -21,6 +21,7 @@ requires-python = ">=3.10"
 dependencies = [
     "esda",
     "geopandas",
+    "highspy",
     "matplotlib",
     "numpy",
     "pandas",

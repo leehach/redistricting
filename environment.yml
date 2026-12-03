@@ -6,13 +6,16 @@ dependencies:
   # required
   - esda
   - geopandas
-  - glpk
   - matplotlib
   - requests
   - numpy
   - pyomo
   - pandas
   - shapely
+  - pip
+  - pip:
+    # LP solver for DEA. conda-forge has no Python 3.14 build.
+    - highspy
   # DEA scripts (dea_pcp.py, dea_frontier_app_qt.py)
   - scipy
   - plotly
