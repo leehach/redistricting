@@ -38,6 +38,13 @@ circle and the convex hull enclose all parts, so Reock and the convex
 hull ratio also drop as the parts move apart. Polsby-Popper and
 Schwartzberg do not.
 
+Polsby-Popper and Schwartzberg need only each district's area and
+perimeter, so the ``measure_*`` functions get them from the geounits and
+do not merge shapes, which is slow. A district's area is the sum of its
+geounits' areas. Its perimeter is the sum of their perimeters, less twice
+each boundary that two of its geounits share. This assumes that geounits
+do not overlap, as census geographies do not.
+
 The per-shape functions (``polsby_popper`` and so on) take a list or
 GeoSeries of district shapes and return one score per district, in the
 same order. They wrap the pysal functions in ``esda.shape``.
@@ -45,6 +52,7 @@ same order. They wrap the pysal functions in ``esda.shape``.
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 from esda import shape
 from shapely import Polygon
 
@@ -61,8 +69,11 @@ def measure_plans(
     """
     _check_inputs(plans.index, geounits, measure)
 
+    # The same for every plan, so find the shared boundaries once.
+    boundaries = (_shared_boundaries(geounits)
+                  if measure in PERIMETER_MEASURES else None)
     scores = {
-        name: _score_plan(plans[name], geounits, measure)
+        name: _score_plan(plans[name], geounits, measure, boundaries)
         for name in plans.columns
     }
     return pd.Series(scores, name=measure)
@@ -173,19 +184,33 @@ def _check_inputs(geoids: pd.Index, geounits: gpd.GeoDataFrame, measure: str):
 
 
 def _score_plan(
-    plan: pd.Series, geounits: gpd.GeoDataFrame, measure: str
+    plan: pd.Series, geounits: gpd.GeoDataFrame, measure: str,
+    boundaries: pd.DataFrame | None = None,
 ) -> float:
-    return float(_score_districts(plan, geounits, measure).mean())
+    return float(
+        _score_districts(plan, geounits, measure, boundaries).mean())
 
 
 def _score_districts(
-    plan: pd.Series, geounits: gpd.GeoDataFrame, measure: str
+    plan: pd.Series, geounits: gpd.GeoDataFrame, measure: str,
+    boundaries: pd.DataFrame | None = None,
 ) -> pd.Series:
     # dissolve would silently drop geounits with no district
     if plan.isna().any():
         raise ValueError(
             f"every geounit must have a district ({plan.name})"
         )
+
+    if measure in PERIMETER_MEASURES:
+        if boundaries is None:
+            boundaries = _shared_boundaries(geounits)
+        area, perimeter = _district_area_and_perimeter(
+            plan, geounits, boundaries)
+        # The same formulas as polsby_popper and schwartzberg above.
+        polsby_popper = 4 * np.pi * area / perimeter**2
+        scores = (polsby_popper if measure == "polsby_popper"
+                  else np.sqrt(polsby_popper))
+        return scores.rename(measure).rename_axis("district")
 
     if measure == "population_polygon":
         columns = ["population", geounits.geometry.name]
@@ -203,6 +228,40 @@ def _score_districts(
 
     return pd.Series(scores, index=districts.index, name=measure)
 
+
+def _shared_boundaries(geounits: gpd.GeoDataFrame) -> pd.DataFrame:
+    """One row per pair of touching geounits: their row positions in
+    ``geounits`` (``left`` < ``right``) and the length of their shared
+    boundary."""
+    shapes = geounits.geometry.values
+    left, right = geounits.sindex.query(shapes, predicate="intersects")
+    pair = left < right
+    left, right = left[pair], right[pair]
+
+    length = shapely.length(shapely.intersection(
+        shapely.boundary(shapes[left]), shapely.boundary(shapes[right])))
+    return pd.DataFrame({"left": left, "right": right, "length": length})
+
+
+def _district_area_and_perimeter(
+    plan: pd.Series, geounits: gpd.GeoDataFrame, boundaries: pd.DataFrame
+) -> tuple[pd.Series, pd.Series]:
+    """Each district's area and perimeter, indexed by district."""
+    # Row positions in boundaries follow geounits, so put plan in that order.
+    district = plan.reindex(geounits.index).to_numpy()
+    area = geounits.geometry.area.groupby(district).sum()
+    perimeter = geounits.geometry.length.groupby(district).sum()
+
+    left = district[boundaries["left"]]
+    inside = left == district[boundaries["right"]]
+    inner = boundaries["length"][inside].groupby(left[inside]).sum()
+
+    # An inner boundary is in the perimeter of both of its geounits.
+    return area, perimeter.sub(2 * inner, fill_value=0)
+
+
+# Measures that need only each district's area and perimeter
+PERIMETER_MEASURES = ["polsby_popper", "schwartzberg"]
 
 SHAPE_MEASURES = {
     "polsby_popper": polsby_popper,
