@@ -62,9 +62,6 @@ def test_radial_lower_only():
 def test_radial_allows_a_zero_metric():
     # Unlike SBM, radial can score a plan with a 0 (here: 0 county splits),
     # as long as the plan has another value above 0. See the next tests.
-    # This also guards the PRESOLVE option in radial_bisect.py. With GLPK
-    # presolve on, and "other" accepted as "no blend", the 1st plan scores
-    # 0.998 instead of 1.
     metrics = pd.DataFrame({"compactness": [0.50, 0.40], "county_splits": [0, 4]})
 
     scores = radial(metrics)

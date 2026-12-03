@@ -18,6 +18,17 @@ authors = [
 description = "Tools for generating and analyzying electoral redistricting plans"
 readme = "README.md"
 requires-python = ">=3.10"
+dependencies = [
+    "esda",
+    "geopandas",
+    "highspy",
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "pyomo",
+    "requests",
+    "shapely",
+]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",

@@ -27,9 +27,9 @@ which lowers A's score to 0.6349.
 
 With two plans you can do this by hand. With many plans, you do not
 know which plans (or mix of plans) to measure against. So this module
-builds an optimization model with Pyomo and solves it with GLPK, once
+builds an optimization model with Pyomo and solves it with HiGHS, once
 per plan. Pyomo is an open-source modeling library: you describe the
-problem in Python, and it sends the problem to an external solver.
+problem in Python, and it sends the problem to a solver.
 """
 
 from pyomo.environ import (
@@ -182,9 +182,9 @@ def calculate_efficiency(higher_metrics, lower_metrics, current_row):
     # build a concrete, solvable model from the template
     model = dea_model.create_instance()
 
-    # GLPK (GNU Linear Programming Kit) is a free, open-source solver, so it
-    # needs no license. It installs from conda-forge (see environment.yml).
-    opt = SolverFactory("glpk")
+    # HiGHS is a free, open-source solver, so it needs no license. It runs
+    # inside Python and installs from PyPI as `highspy`.
+    opt = SolverFactory("highs")
 
     # solve, and get a report back (status, termination condition, ...)
     solution = opt.solve(model)

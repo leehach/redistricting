@@ -61,7 +61,7 @@ shares (1/3 and 2/3) are 0 or more and add up to 1.
 Why bisect: θ shrinks the lower metrics and 1 / θ grows the higher ones.
 1 / θ is not linear, so one linear program cannot solve for θ itself. But
 for one fixed θ, "does a blend exist?" is a plain yes/no linear program.
-Pyomo builds it and GLPK solves it.
+Pyomo builds it and HiGHS solves it.
 
 Bisection is a binary search on θ. Start with the range [0.001, 1]. Try
 the middle. If a blend exists, the answer is at or below the middle, so
@@ -106,16 +106,9 @@ from pyomo.environ import (
     Var,
     check_optimal_termination,
 )
-from pyomo.opt import SolverFactory, SolverStatus, TerminationCondition
+from pyomo.opt import SolverFactory, TerminationCondition
 
 from redistricting.DEA.pyomo_data import make_dict
-
-# What the solver reports when no blend exists. GLPK finds the problem
-# infeasible, but Pyomo's reader labels it "unbounded" (see PRESOLVE below).
-# The shares are bounded (they add to 1) and the objective is 0, so the
-# problem cannot truly be unbounded: "not optimal" can only mean "no blend".
-# Any other report (other, time limit, error) is a real failure.
-NO_BLEND = {TerminationCondition.infeasible, TerminationCondition.unbounded}
 
 # The lowest θ the search tries. The search needs a range to start in. 1 is
 # known to work (a plan is its own blend), and this is assumed to fail: it
@@ -228,26 +221,7 @@ def calculate_radial_efficiency(higher_metrics, lower_metrics, current_row):
         model.higher_cols, rule=higher_grow_constraint_rule
     )
 
-    # STEP 3: set up the solver.
-    #
-    # GLPK (GNU Linear Programming Kit) is a free, open-source solver, so it
-    # needs no license. It installs from conda-forge (see environment.yml).
-    solver = SolverFactory("glpk")
-
-    # PRESOLVE: before it solves, GLPK shrinks the problem. When that leaves
-    # a row with no columns, GLPK calls the row feasible if it is off by less
-    # than 0.001. The tolerance is absolute, so it is wrong for small values:
-    # an ask of 0.5005 when the best is 0.5 passes. Turn it off.
-    # Source: GLPK 5.0 (our version), src/npp/npp3.c, npp_empty_row:
-    #     double eps = 1e-3;   /* absolute tolerance for row value */
-    # https://ftp.gnu.org/gnu/glpk/glpk-5.0.tar.gz
-    # The class data scores the same with presolve on or off, and it is not
-    # slower. Without this line, GLPK reports "other" for no blend, so the
-    # tests fail with RuntimeError. If "other" were accepted as "no blend"
-    # instead, test_radial_allows_a_zero_metric would score 0.998, not 1.
-    solver.options["nopresol"] = ""
-
-    # STEP 4: bisect θ (see the trace for plan A in the module docstring).
+    # STEP 3: bisect θ (see the trace for plan A in the module docstring).
     #
     # θ = 1 always works: the blend is the plan itself. So `high` is always
     # a θ with a blend, and `low` is a θ with none (or the floor). The
@@ -260,6 +234,14 @@ def calculate_radial_efficiency(higher_metrics, lower_metrics, current_row):
         theta = (low + high) / 2
         model.theta = theta
 
+        # HiGHS is a free, open-source solver, so it needs no license. It
+        # runs inside Python and installs from PyPI as `highspy`.
+        #
+        # Make a new solver for each θ. A reused one starts from the last
+        # θ's answer, and on the class data that start ends in "unknown"
+        # (plan 1, θ = 0.9727). A new one solves it: no blend exists.
+        solver = SolverFactory("highs")
+
         # We read the solver's report, not the solution, so skip loading it.
         # We need to know IF a blend exists, not which blend it is.
         report = solver.solve(model, load_solutions=False)
@@ -267,9 +249,11 @@ def calculate_radial_efficiency(higher_metrics, lower_metrics, current_row):
         condition = report.solver.termination_condition
 
         # Three cases: yes (a blend exists), no (none exists), or broken.
+        # For "no", HiGHS sets the status to error, so read only the
+        # condition. Any other condition is a real failure.
         if check_optimal_termination(report):
             high = theta  # a blend exists, so try a smaller θ
-        elif report.solver.status == SolverStatus.ok and condition in NO_BLEND:
+        elif condition == TerminationCondition.infeasible:
             low = theta  # no blend exists, so θ must be larger
         else:
             # The model or the solver is broken. Stop instead of writing a
