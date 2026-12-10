@@ -2,19 +2,19 @@
 Competitiveness metric for redistricting plans.
 
 A district is competitive when its Democratic and Republican shares of the
-two-party vote are within 5 percentage points of each other:
+two-party vote are within 5 percentage points of each other::
 
     competitive_districts   number of competitive districts in a plan
     score_plan              the same count for one plan, as the metrics GUI uses it
 
 Plans are precinct assignment files, one CSV per plan, as in the CCFD plan
-collection (for example, its ``pa-senate`` folder):
+collection (for example, its ``pa-senate`` folder)::
 
     GEOID20      District
     42001000010  33
     42001000100  33
 
-Votes are one table with one row per precinct, using the same precinct ids:
+Votes are one table with one row per precinct, using the same precinct ids::
 
     GEOID20      dem  rep
     42001000010  420  380
@@ -22,7 +22,7 @@ Votes are one table with one row per precinct, using the same precinct ids:
 
 ``dem`` and ``rep`` are vote counts for the two leading candidates. Use the
 ``dem`` and ``rep`` arguments if your columns have other names. To score a
-folder of plans:
+folder of plans::
 
     plans = read_plans("pa-senate")
     df = join_plans(votes, plans)

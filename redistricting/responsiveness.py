@@ -2,7 +2,7 @@
 Responsiveness metric for redistricting plans.
 
 Responsiveness is how much a plan's seat share changes when the statewide
-vote shifts, measured near a 50-50 vote:
+vote shifts, measured near a 50-50 vote::
 
     responsiveness   change in Democratic seat share per change in vote share
     score_plan       the same score for one plan, as the metrics GUI uses it
@@ -11,7 +11,7 @@ A responsiveness of 2 means a 1-point swing in the statewide vote moves about
 2% of the seats. A plan of all safe districts scores 0.
 
 Input is one table with one row per precinct, the same shape the
-competitiveness module uses:
+competitiveness module uses::
 
     precinct_id  dem  rep  plan_a  plan_b
     42001000010  420  380  33      12

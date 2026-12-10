@@ -1,7 +1,7 @@
 """
 County-splitting metrics for redistricting plans.
 
-Four metrics measure how a plan divides counties between districts:
+Four metrics measure how a plan divides counties between districts::
 
     split_counties               number of counties split between 2+ districts
     county_split_intersections   number of district pieces inside split counties
@@ -13,7 +13,7 @@ affect. Each metric has a public function, and ``all_metrics`` runs any
 combination of them at once. ``score_plan`` scores one plan from separate
 columns, which is how the metrics GUI supplies its data.
 
-Input is one table with one row per precinct (or block):
+Input is one table with one row per precinct (or block)::
 
     precinct_id  county  pop   plan_a1  plan_a2
     42001000001  42001   1200  22       23
@@ -532,7 +532,8 @@ def score_plan(county, pop, district, metrics=None):
 
     Examples
     --------
-    In ``metrics_gui/metrics.py``:
+    A metric in ``metrics_gui/metrics.py`` that scores one county metric
+    (the file registers all four this way, in a loop):
 
     >>> @metric("County splits", "Spill ratio", needs=["county", "population"])
     ... def spill(ctx):

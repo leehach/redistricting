@@ -4,7 +4,7 @@ Seats-votes curve for redistricting plans.
 The curve shows the share of seats Democrats would win at each statewide
 Democratic vote share. It is built by uniform swing: every district's
 Democratic share is shifted by the same amount, and the districts above 50%
-are counted at each step:
+are counted at each step::
 
     seats_votes_curve   seat share at each statewide vote share, per plan
     plot_seats_votes    chart of the curve, one line per plan
@@ -13,7 +13,7 @@ are counted at each step:
     score_plan          seats at chosen vote shares for one plan, as the metrics GUI uses it
 
 Input is one table with one row per precinct, the same shape the
-competitiveness module uses:
+competitiveness module uses::
 
     precinct_id  dem  rep  plan_a  plan_b
     42001000010  420  380  33      12
@@ -24,8 +24,8 @@ counts for the two leading candidates; use the ``dem`` and ``rep`` arguments if
 your columns have other names. Every other column is a plan, with district assignments as values. A GeoDataFrame also works; its
 geometry column is ignored.
 
-The ALARM Project's 2020 VTD files (``county_split.read_vtd``) work as they
-are, with plan columns added: pick a race, such as
+The ALARM Project's 2020 VTD files work as they are, with plan columns
+added: pick a race, such as
 ``dem="pre_20_dem_bid", rep="pre_20_rep_tru"``, or the all-years averages
 ``dem="ndv", rep="nrv"``. ALARM's other data columns (``state``, ``county``,
 ``pop``, the other races and so on) are skipped when looking for plans.
@@ -64,7 +64,6 @@ import pandas as pd
 INFO_COLUMNS = ["cell_id", "dem", "rep", "total", "geometry"]
 
 # data columns in the ALARM Project's 2020 VTD files; never plans.
-# Same pattern as county_split.ALARM_COLUMN
 ALARM_GROUPS = "hisp|white|black|aian|asian|nhpi|other|two"
 ALARM_COLUMN = re.compile(rf"""^(?:
       GEOID20 | state | county | vtd             # ids
