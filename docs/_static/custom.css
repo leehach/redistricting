@@ -1,0 +1,10 @@
+/* The Read the Docs theme keeps table cells on one line and scrolls the
+   table sideways. Let the text wrap so every column fits on the page. */
+.wy-table-responsive table td,
+.wy-table-responsive table th {
+    white-space: normal;
+}
+
+.wy-table-responsive {
+    overflow: visible;
+}

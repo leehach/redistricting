@@ -1,0 +1,9 @@
+{#- Read the Docs theme layout with the release under the sidebar title.
+    The theme shows the version only when hosted on readthedocs.org. -#}
+{% extends "!layout.html" %}
+
+{%- block sidebartitle %}
+  <a href="{{ pathto(root_doc) }}" class="icon icon-home">{{ project }}</a>
+  <div class="version">{{ release }}</div>
+  {%- include "searchbox.html" %}
+{%- endblock %}

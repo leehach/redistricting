@@ -1,0 +1,7 @@
+redistricting.pa\_redistricting\_partisan\_metrics.pa\_redistricting.plans module
+=================================================================================
+
+.. automodule:: redistricting.pa_redistricting_partisan_metrics.pa_redistricting.plans
+   :members:
+   :show-inheritance:
+   :undoc-members:

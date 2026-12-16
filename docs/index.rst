@@ -6,13 +6,19 @@ Tools for generating and analyzing electoral redistricting plans: plan metrics
 others), a desktop GUI that scores plans, and Data Envelopment Analysis (DEA)
 for comparing plans across several metrics at once.
 
-The API reference is built from the docstrings in the code, so it stays in
-step with each merged pull request.
+These pages document version |release|. The API reference is built from the
+docstrings in the code, so it stays in step with each merged pull request.
 
 .. toctree::
    :maxdepth: 2
-   :caption: Contents:
+   :caption: Using redistricting
 
    installation
-   modules
+   user_guide
+   API reference <modules>
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Contributing
+
    writing_docs

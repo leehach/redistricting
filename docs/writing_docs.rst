@@ -54,12 +54,21 @@ module, run this from the ``docs`` folder to regenerate them:
 
 .. code-block:: sh
 
-   sphinx-apidoc -f -o . ../redistricting --implicit-namespaces ../redistricting/pa_redistricting_partisan_metrics ../redistricting/DEA ../redistricting/metrics_gui/metrics_dialog_ui.py ../redistricting/metrics_gui/main_window_ui.py
+   sphinx-apidoc -f --separate -o . ../redistricting --implicit-namespaces ../redistricting/pa_redistricting_partisan_metrics/tests ../redistricting/metrics_gui/metrics_dialog_ui.py ../redistricting/metrics_gui/main_window_ui.py
 
-``--implicit-namespaces`` picks up ``metrics_gui``, which has no
-``__init__.py``. The paths after the package are left out: the
-``pa_redistricting_partisan_metrics`` subproject and its tests, the DEA solver
-scripts, and the layout code generated from the Qt Designer ``.ui`` files.
+What the parts of the command do:
+
+* ``-f -o .`` writes the pages into the current (``docs``) folder, replacing
+  the old ones.
+* ``--separate`` gives each module its own page.
+* ``../redistricting`` is the package to document.
+* ``--implicit-namespaces`` includes folders that have no ``__init__.py``.
+  Without it, ``sphinx-apidoc`` skips ``DEA``, ``metrics_gui`` and
+  ``pa_redistricting_partisan_metrics``, and their modules get no pages.
+* Every path after that is **skipped**: the tests in
+  ``pa_redistricting_partisan_metrics/tests``, and the two ``*_ui.py`` files
+  that Qt Designer generates from the ``.ui`` layouts. Neither is code that
+  people call, so neither belongs in the API reference.
 
 Then run ``make html`` and check the build output for warnings before opening a
 pull request.

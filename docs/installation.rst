@@ -60,12 +60,14 @@ real Pennsylvania data download it once and are skipped when offline.
 Build these docs
 ----------------
 
-Sphinx and the Read the Docs theme are already in the class ``gus8066``
-environment. In another environment, install them with:
+The docs need Sphinx, the Read the Docs theme and ``myst-parser``, which
+lets Sphinx read the README for the :doc:`user_guide`. ``environment.yml``
+installs all three. The class ``gus8066`` environment has Sphinx and the theme,
+so there only ``myst-parser`` is missing:
 
 .. code-block:: sh
 
-   conda install sphinx sphinx_rtd_theme
+   conda install -c conda-forge myst-parser
 
 Then, from the ``docs`` folder:
 
