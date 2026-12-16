@@ -24,3 +24,6 @@ dependencies:
   # optional, testing, etc.
   - pytest
   # docs
+  - sphinx
+  - sphinx_rtd_theme
+  - myst-parser

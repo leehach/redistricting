@@ -82,18 +82,63 @@ def county_splits(ctx):
 # our sprint metrics, one plan-wide number each
 @metric("Competitiveness", "Competitive districts", needs=PARTISAN_NEEDS)
 def competitive(ctx):
+    """
+    Number of competitive districts in the plan.
+
+    Parameters
+    ----------
+    ctx : registry.PlanContext
+        The plan being scored, with the columns the user matched to
+        ``dem_votes`` and ``rep_votes``.
+
+    Returns
+    -------
+    dict
+        ``{"competitive_districts": count}``, from
+        ``competitiveness.score_plan`` with its default 5-point threshold.
+    """
     return competitiveness.score_plan(ctx.column("dem_votes"), ctx.column("rep_votes"),
                                       ctx.district)
 
 
 @metric("Responsiveness", "Responsiveness", needs=PARTISAN_NEEDS)
 def responsive(ctx):
+    """
+    Responsiveness of the plan near a 50-50 statewide vote.
+
+    Parameters
+    ----------
+    ctx : registry.PlanContext
+        The plan being scored, with the columns the user matched to
+        ``dem_votes`` and ``rep_votes``.
+
+    Returns
+    -------
+    dict
+        ``{"responsiveness": score}``, from ``responsiveness.score_plan`` with
+        its default window of 47.5% to 52.5%.
+    """
     return responsiveness.score_plan(ctx.column("dem_votes"), ctx.column("rep_votes"),
                                      ctx.district)
 
 
 @metric("Seats-votes", "Seats at 45%, 50% and 55%", needs=PARTISAN_NEEDS)
 def seats(ctx):
+    """
+    Democratic seats at 45%, 50% and 55% of the statewide vote.
+
+    Parameters
+    ----------
+    ctx : registry.PlanContext
+        The plan being scored, with the columns the user matched to
+        ``dem_votes`` and ``rep_votes``.
+
+    Returns
+    -------
+    dict
+        ``{"dem_seats_at_45pct": n, "dem_seats_at_50pct": n,
+        "dem_seats_at_55pct": n}``, from ``seats_votes.score_plan``.
+    """
     return seats_votes.score_plan(ctx.column("dem_votes"), ctx.column("rep_votes"),
                                   ctx.district)
 
