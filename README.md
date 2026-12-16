@@ -52,7 +52,7 @@ If you created the environment before PyQt was added to it, update it with:
 conda env update -n redistricting -f environment.yml
 ```
 
-Requires Python 3.10 or newer. GLPK (installed by `environment.yml`) is the solver used for the DEA calculations.
+Requires Python 3.10 or newer. HiGHS (`highspy`, installed by `environment.yml`) is the solver used for the DEA calculations.
 
 ---
 
@@ -218,7 +218,7 @@ No single metric says which plan is "best", and metrics trade off: a more compac
 - Each plan is a "decision-making unit".
 - Metrics where **lower is better** (population deviation, county splits, |efficiency gap|) are DEA *inputs*; metrics where **higher is better** (Polsby-Popper compactness) are *outputs*.
 - Each plan is scored against the best possible blend of the other plans. A score of **1 means the plan is on the frontier**: no plan, or mix of plans, beats it on every metric. Scores below 1 show how far a plan is from the frontier.
-- Real plans are scored with the **slacks-based measure (SBM)** (Tone, 2001), solved per plan with Pyomo and GLPK. A radial (BCC) model is also available.
+- Real plans are scored with the **slacks-based measure (SBM)** (Tone, 2001), solved per plan with Pyomo and HiGHS. A radial (BCC) model is also available.
 
 The default metrics used for the frontier (`plan_metrics.DIRECTION`):
 
